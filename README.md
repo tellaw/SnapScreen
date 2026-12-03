@@ -85,6 +85,14 @@ en points, puis sortie ; `SNAPSCREEN_SCROLLOUT=<fichier.png>` pour garder l'imag
   build universel (Apple Silicon et Intel) et publication du `.dmg` dans les
   Releases, en version `0.1.<numéro du build>`.
 - Le numéro s'affiche dans la bibliothèque, bouton **?**.
+- **Mises à jour** : au lancement, l'application installée consulte
+  `releases/latest/download/latest.json` sur GitHub et propose la nouvelle version ;
+  menu de la barre des menus › **Rechercher une mise à jour…** pour vérifier à la
+  main. L'archive est signée : la clé privée est dans
+  `~/.tauri/snapscreen-updater.key` (à sauvegarder : sans elle, les versions
+  installées refuseront les mises à jour suivantes) et dans le secret GitHub
+  `TAURI_SIGNING_PRIVATE_KEY` ; la clé publique est dans `tauri.conf.json`. Les
+  fichiers des Releases doivent être publics.
 - L'application est signée « ad hoc », sans compte Apple Developer : au premier
   lancement d'un `.dmg` téléchargé, macOS la bloque. Clic droit › **Ouvrir**, ou
   **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**.

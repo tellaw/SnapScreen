@@ -46,6 +46,26 @@ fn follow_user(_: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Passe SnapScreen au premier plan, pour qu'une boîte de dialogue ne s'ouvre pas
+/// derrière l'application active.
+pub fn bring_forward(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let (send, receive) = std::sync::mpsc::channel();
+        let sent = app.run_on_main_thread(move || {
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                objc2_app_kit::NSApplication::sharedApplication(mtm).activate();
+            }
+            let _ = send.send(());
+        });
+        if sent.is_ok() {
+            let _ = receive.recv();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 /// Numéro de la fenêtre pour le serveur de fenêtres. Depuis le fil principal.
 #[cfg(target_os = "macos")]
 pub fn window_number(window: &WebviewWindow) -> Option<u32> {

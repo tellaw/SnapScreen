@@ -9,7 +9,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node --test src/editor/model/*.test.ts src/library/*.test.ts",
     "tauri": "tauri",
-    "release": "node scripts/bump.mjs && tauri build"
+    "release": "node scripts/bump.mjs && TAURI_SIGNING_PRIVATE_KEY=$HOME/.tauri/snapscreen-updater.key TAURI_SIGNING_PRIVATE_KEY_PASSWORD= tauri build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

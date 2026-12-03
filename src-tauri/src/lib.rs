@@ -10,6 +10,7 @@ mod platform;
 mod preview;
 mod scrolling;
 mod settings;
+mod updates;
 
 use tauri::{
     Manager, RunEvent,
@@ -63,6 +64,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(overlay::State::from_env())
         .manage(preview::State::default())
@@ -123,6 +126,7 @@ pub fn run() {
             }
             menu.append(&PredefinedMenuItem::separator(app)?)?;
             menu.append(&item("library", "Bibliothèque…", None)?)?;
+            menu.append(&item("updates", "Rechercher une mise à jour…", None)?)?;
             menu.append(&PredefinedMenuItem::separator(app)?)?;
             menu.append(&item("quit", "Quitter", None)?)?;
             TrayIconBuilder::new()
@@ -135,6 +139,7 @@ pub fn run() {
                             eprintln!("bibliothèque : {e}");
                         }
                     }
+                    "updates" => updates::check_now(app),
                     "quit" => app.exit(0),
                     id => {
                         if let Some((mode, ..)) =
@@ -159,6 +164,7 @@ pub fn run() {
                 overlay::create_windows(app.handle())?;
             }
             bench::start_if_requested(app.handle());
+            updates::check_on_launch(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

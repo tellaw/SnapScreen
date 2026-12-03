@@ -51,6 +51,10 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml --workspace
 
       - name: Build
+        env:
+          # Signe l'archive de mise à jour ; la clé publique est dans tauri.conf.json.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: npx tauri build --target universal-apple-darwin
 
       - name: Publication
@@ -58,8 +62,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          dmg=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
-          gh release create "v$VERSION" "$dmg" \
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle
+          dmg=$(ls $bundle/dmg/*.dmg)
+          archive="SnapScreen_${VERSION}_universal.app.tar.gz"
+          cp $bundle/macos/SnapScreen.app.tar.gz "$archive"
+          cp $bundle/macos/SnapScreen.app.tar.gz.sig "$archive.sig"
+          node scripts/updater-manifest.mjs "$VERSION" "$archive" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$archive" latest.json
+          gh release create "v$VERSION" "$dmg" "$archive" latest.json \
             --title "SnapScreen $VERSION" \
             --target "$GITHUB_SHA" \
             --generate-notes
