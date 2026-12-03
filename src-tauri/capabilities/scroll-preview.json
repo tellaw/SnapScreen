@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "scroll-preview",
+  "description": "Aperçu du défilement : écoute des événements uniquement",
+  "windows": ["scroll-preview"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

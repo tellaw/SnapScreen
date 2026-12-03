@@ -9,7 +9,7 @@
     session: number;
     width: number;
     height: number;
-    mode: "region" | "window";
+    mode: "region" | "window" | "scroll";
     bar: boolean;
     targets: Target[];
   }
@@ -19,7 +19,7 @@
 
   let canvas: HTMLCanvasElement;
   let frame = $state.raw<FrameInfo | null>(null);
-  let mode = $state<"region" | "window">("region");
+  let mode = $state<"region" | "window" | "scroll">("region");
   let bar = $state<ReturnType<typeof Bar>>();
   let dragging = $state(false);
   /** Fenêtre survolée, située en pixels CSS. */
@@ -27,6 +27,10 @@
   let start: Point | null = null;
   let selection = $state<Rect | null>(null);
   let pixels = $state<Rect | null>(null);
+  /** En mode défilement, un clic désigne une fenêtre et un tracé une zone. */
+  const drawn = $derived(!!selection && (selection.width >= 4 || selection.height >= 4));
+  const windows = $derived(mode === "window" || (mode === "scroll" && !drawn));
+  const SCROLL_HINT = "elle défilera seule · Échap pour annuler";
 
   const nextPaint = () =>
     new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
@@ -113,7 +117,7 @@
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") return void invoke("cancel_selection");
     // Par position : sur un clavier français, les chiffres demandent Maj.
-    const choice = ({ Digit1: "region", Digit2: "window", Digit3: "screen" } as const)[e.code as "Digit1"];
+    const choice = ({ Digit1: "region", Digit2: "window", Digit3: "screen", Digit4: "scroll" } as const)[e.code as "Digit1"];
     if (choice && !e.metaKey && !e.ctrlKey) choose(choice);
   }
 
@@ -125,7 +129,7 @@
       .then(() => invoke<FrameInfo | null>("overlay_ready", { monitor }))
       .then((info) => info && load(info));
     const unlistenRelease = window_.listen("frame-released", releaseFrame);
-    const unlistenMode = window_.listen<"region" | "window">("mode-changed", (e) => {
+    const unlistenMode = window_.listen<"region" | "window" | "scroll">("mode-changed", (e) => {
       mode = e.payload;
       selection = pixels = start = null;
       hovered = null;
@@ -149,19 +153,34 @@
 <div
   class="surface"
   onpointerdown={(e) => {
-    if (e.button !== 0 || !frame || mode !== "region") return;
+    if (e.button !== 0 || !frame || mode === "window") return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     start = { x: e.clientX, y: e.clientY };
     dragging = true;
     update(e);
   }}
-  onpointermove={(e) => (mode === "window" ? point(e) : update(e))}
+  onpointermove={(e) => {
+    if (mode === "window") return point(e);
+    update(e);
+    if (mode === "scroll") {
+      if (drawn) hovered = null;
+      else point(e);
+    }
+  }}
   onpointerleave={() => (hovered = null)}
   onpointerover={(e) => (e.target as Element).closest(".bar") && (hovered = null)}
-  onpointerup={(e) => (mode === "window" ? pick(e) : finish(e))}
+  onpointerup={(e) => {
+    if (mode === "window") return void pick(e);
+    if (mode === "scroll" && !drawn) {
+      start = selection = pixels = null;
+      dragging = false;
+      return void pick(e);
+    }
+    void finish(e);
+  }}
 >
   <canvas bind:this={canvas}></canvas>
-  {#if mode === "window"}
+  {#if windows}
     {#if hovered}
       <div class="selection target" style:left="{hovered.box.x}px" style:top="{hovered.box.y}px" style:width="{hovered.box.width}px" style:height="{hovered.box.height}px"></div>
       <div class="size" style:left="{Math.max(0, hovered.box.x) + 8}px" style:top="{Math.max(0, hovered.box.y) + 8}px">
@@ -170,7 +189,9 @@
     {:else}
       <div class="shade"></div>
     {/if}
-    <div class="hint">Cliquez sur une fenêtre · Échap pour annuler</div>
+    <div class="hint">
+      {mode === "scroll" ? `Cliquez sur la fenêtre à faire défiler, ou tracez une zone · ${SCROLL_HINT}` : "Cliquez sur une fenêtre · Échap pour annuler"}
+    </div>
   {:else if selection && pixels}
     <div
       class="selection"
@@ -184,7 +205,11 @@
     </div>
   {:else}
     <div class="shade"></div>
-    <div class="hint">Tracez une zone · Échap pour annuler</div>
+    <div class="hint">
+      {mode === "scroll"
+        ? `Tracez la zone qui défile · ${SCROLL_HINT}`
+        : "Tracez une zone · Échap pour annuler"}
+    </div>
   {/if}
   {#if frame?.bar}
     <div hidden={dragging}>

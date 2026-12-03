@@ -46,6 +46,21 @@ fn follow_user(_: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Numéro de la fenêtre pour le serveur de fenêtres. Depuis le fil principal.
+#[cfg(target_os = "macos")]
+pub fn window_number(window: &WebviewWindow) -> Option<u32> {
+    use objc2_app_kit::NSWindow;
+
+    // SAFETY : voir `raise_overlay`.
+    let ns_window = unsafe { &*window.ns_window().ok()?.cast::<NSWindow>() };
+    u32::try_from(ns_window.windowNumber()).ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn window_number(_: &WebviewWindow) -> Option<u32> {
+    None
+}
+
 /// Affiche une fenêtre de travail et lui donne la main.
 pub fn present(window: &WebviewWindow) -> tauri::Result<()> {
     let target = window.clone();

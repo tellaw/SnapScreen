@@ -2,15 +2,16 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
 
-  export type Choice = "region" | "window" | "screen";
+  export type Choice = "region" | "window" | "screen" | "scroll";
   type Settings = { delaySeconds: number; openEditor: boolean; copy: boolean };
 
-  let { mode, choose }: { mode: "region" | "window"; choose: (choice: Choice) => void } = $props();
+  let { mode, choose }: { mode: "region" | "window" | "scroll"; choose: (choice: Choice) => void } = $props();
 
   const MODES: { id: Choice; label: string; key: string; icon: string }[] = [
     { id: "region", label: "Zone", key: "1", icon: "M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" },
     { id: "window", label: "Fenêtre", key: "2", icon: "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 9.5h18M6.5 7.2h.01M9 7.2h.01" },
     { id: "screen", label: "Écran", key: "3", icon: "M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 20h8M12 16v4" },
+    { id: "scroll", label: "Défilement", key: "4", icon: "M5 10V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5M12 8v13M8 17l4 4 4-4" },
   ];
   const DELAYS = [0, 3, 5, 10];
 
@@ -177,6 +178,15 @@
   }
   .active .shortcut {
     color: rgb(255 255 255 / 85%);
+  }
+  /* Écran étroit : les raccourcis restent dans l'infobulle de chaque mode. */
+  @media (max-width: 1300px) {
+    .shortcut {
+      display: none;
+    }
+    .mode {
+      padding: 0 12px;
+    }
   }
   .delay {
     display: flex;

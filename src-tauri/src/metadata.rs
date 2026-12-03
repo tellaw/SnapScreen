@@ -12,6 +12,8 @@ pub enum Kind {
     Region,
     Window,
     Screen,
+    /// Capture avec défilement.
+    Scroll,
     /// Copie annotée enregistrée depuis l'éditeur.
     Copy,
     /// Image venue d'ailleurs.

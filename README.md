@@ -24,6 +24,17 @@ l'écran de sélection pour changer de mode, régler le retardateur (3, 5 ou 10 
 et les actions après capture (éditeur, copie). Les réglages valent pour la
 capture en cours ; avec un délai, on choisit d'abord, puis l'écran est repris à
 la fin du décompte. `Ctrl+Maj+3` capture l'écran sous le pointeur, sans barre.
+
+`Ctrl+Maj+4` (ou **Défilement** dans la barre, touche `4`) capture une zone qui
+défile, une page web par exemple : on clique sur la fenêtre (survolée, elle
+s'éclaire) ou on trace une zone, qui défile seule jusqu'à la fin du contenu ; les
+images sont recollées en une seule. Un aperçu flottant, en haut à droite de l'écran, montre l'image qui s'assemble ;
+il n'apparaît pas dans la capture. Bouger la souris met le défilement en pause, et
+**Terminer la capture**, dans l'aperçu, l'enregistre (sinon, au bout de deux
+minutes). Les en-têtes fixes n'apparaissent qu'une fois ; un décor fixe ou une
+colonne « collante » ne gêne pas le raccord. Simuler la molette demande l'autorisation **Accessibilité** (Réglages
+Système › Confidentialité et sécurité) ; sans elle, seule la zone visible est
+capturée.
 Les images sont enregistrées dans `~/Pictures/SnapScreen`. On capture ce qui est à
 l'écran : la bibliothèque et les éditeurs ouverts restent en place (et peuvent être
 capturés), et l'espace de travail ne change pas. Seul « Nouvelle capture… » écarte
@@ -61,7 +72,9 @@ bulle, une étiquette, une note… ou le retire ; choisi avant de taper, le cadr
 s'ajuste à la saisie.
 
 Variables du prototype : `SNAPSCREEN_OVERLAY=ondemand` (fenêtre de sélection créée
-à la demande), `SNAPSCREEN_BENCH=<essais>` (utilisée par `bench/measure.py`).
+à la demande), `SNAPSCREEN_BENCH=<essais>` (utilisée par `bench/measure.py`),
+`SNAPSCREEN_SCROLLTEST=x,y,largeur,hauteur` (capture avec défilement de cette zone,
+en points, puis sortie ; `SNAPSCREEN_SCROLLOUT=<fichier.png>` pour garder l'image).
 
 ## Release
 

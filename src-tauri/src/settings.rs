@@ -15,6 +15,8 @@ pub enum Mode {
     Region,
     Window,
     Screen,
+    /// Zone dont le contenu défile, recollée en une image haute.
+    Scroll,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

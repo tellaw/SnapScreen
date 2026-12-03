@@ -8,7 +8,7 @@ use std::{
 
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
-use snapscreen_capture::{Frame, Monitor, Window};
+use snapscreen_capture::{Area, Frame, Monitor, Window};
 use tauri::{
     AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, ipc::Response,
 };
@@ -17,7 +17,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use crate::{
     editor, launcher, library,
     metadata::{self, Kind, Metadata},
-    platform,
+    platform, preview, scrolling,
     settings::{self, Mode},
 };
 
@@ -211,7 +211,7 @@ fn start(app: &AppHandle, mode: Mode, aside: Option<&str>) {
     std::thread::spawn(move || {
         let result = match mode {
             Mode::Screen => capture_screen(&app, id, hidden),
-            Mode::Region | Mode::Window => {
+            Mode::Region | Mode::Window | Mode::Scroll => {
                 if hidden {
                     settle();
                 }
@@ -479,6 +479,7 @@ pub fn overlay_painted(
 pub fn close(app: &AppHandle) {
     app.state::<State>().session.lock().unwrap().take();
     launcher::hide_countdown(app);
+    preview::hide(app);
     hide_overlays(app);
     restore(app);
 }
@@ -525,6 +526,8 @@ pub fn set_mode(app: AppHandle, mode: Mode) {
 /// Ce que l'utilisateur a désigné dans la sélection.
 enum Shot {
     Region(PixelRect),
+    /// La zone ou la fenêtre (son application), qu'on fait défiler.
+    Scroll(PixelRect, Option<String>),
     Window(Target),
     Screen,
 }
@@ -533,6 +536,7 @@ enum Shot {
 fn origin(shot: &Shot) -> Metadata {
     let (kind, app) = match shot {
         Shot::Region(_) => (Kind::Region, None),
+        Shot::Scroll(_, app) => (Kind::Scroll, app.clone()),
         Shot::Window(target) => (Kind::Window, Some(target.app.clone())),
         Shot::Screen => (Kind::Screen, None),
     };
@@ -546,7 +550,7 @@ fn origin(shot: &Shot) -> Metadata {
 /// Image correspondant au choix, à partir d'une capture de son écran.
 fn take(frame: &Frame, shot: &Shot) -> RgbaImage {
     match shot {
-        Shot::Region(rect) => crop(&frame.image, rect),
+        Shot::Region(rect) | Shot::Scroll(rect, _) => crop(&frame.image, rect),
         Shot::Screen => frame.image.clone(),
         // La fenêtre seule ; à défaut, sa place sur l'image de l'écran.
         Shot::Window(target) => snapscreen_capture::capture_window(target.id).unwrap_or_else(|e| {
@@ -574,6 +578,9 @@ fn complete(app: &AppHandle, session: u64, monitor: usize, shot: Shot) -> Result
     let state = app.state::<State>();
     let frame = frame_of(&state, session, monitor)?;
     let delay = settings::load(app).delay_seconds;
+    if let Shot::Scroll(rect, window) = &shot {
+        return scroll(app, session, &frame, rect, window.clone(), delay);
+    }
     if delay == 0 {
         let image = take(&frame, &shot);
         close(app);
@@ -613,6 +620,117 @@ fn complete(app: &AppHandle, session: u64, monitor: usize, shot: Shot) -> Result
     Ok(())
 }
 
+/// Capture avec défilement : la sélection se ferme, la zone défile sous le pointeur
+/// jusqu'à la fin du contenu, ou jusqu'à ce que l'utilisateur bouge la souris.
+fn scroll(
+    app: &AppHandle,
+    session: u64,
+    frame: &Frame,
+    rect: &PixelRect,
+    window: Option<String>,
+    delay: u32,
+) -> Result<(), String> {
+    let rect = clamp(rect, &frame.image);
+    let scale = f64::from(frame.monitor.scale);
+    let area = Area {
+        x: f64::from(frame.monitor.x) + f64::from(rect.x) / scale,
+        y: f64::from(frame.monitor.y) + f64::from(rect.y) / scale,
+        width: f64::from(rect.width) / scale,
+        height: f64::from(rect.height) / scale,
+    };
+    let fallback = crop(&frame.image, &rect);
+    {
+        let state = app.state::<State>();
+        let mut guard = state.session.lock().unwrap();
+        let Some(s) = guard.as_mut().filter(|s| s.id == session) else {
+            return Ok(());
+        };
+        s.frames.clear();
+        s.infos.clear();
+    }
+    hide_overlays(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let ready = if delay > 0 {
+            countdown(&app, session, delay)
+        } else {
+            settle();
+            is_current(&app, session)
+        };
+        if !ready {
+            return;
+        }
+        // Sans l'autorisation, seule la zone visible sera prise : le réglage à
+        // changer est ouvert, plutôt qu'un échec silencieux.
+        if !snapscreen_capture::can_scroll(true) {
+            open_accessibility_settings(&app);
+        }
+        let above = preview::show(&app, area);
+        // Le temps que l'aperçu existe pour le serveur de fenêtres.
+        settle();
+        let mut steps = 0;
+        let image = scrolling::capture(scrolling::Options {
+            area,
+            above,
+            current: || is_current(&app, session),
+            finish: || preview::finish_requested(&app),
+            pause: || preview::pause(&app),
+            progress: |stitcher: &scrolling::Stitcher| {
+                preview::update(&app, stitcher, steps);
+                steps += 1;
+            },
+        })
+        .unwrap_or_else(|e| {
+            eprintln!("capture avec défilement : {e}");
+            fallback
+        });
+        if !is_current(&app, session) {
+            return;
+        }
+        close(&app);
+        if let Err(e) = deliver(&app, &image, origin(&Shot::Scroll(rect, window))) {
+            eprintln!("capture impossible : {e}");
+        }
+    });
+    Ok(())
+}
+
+fn mode_of(app: &AppHandle, monitor: usize) -> Option<Mode> {
+    app.state::<State>()
+        .session
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|s| s.infos.get(monitor))
+        .map(|info| info.mode)
+}
+
+/// Le rectangle ramené à l'écran : une fenêtre peut en dépasser.
+fn clamp(rect: &PixelRect, image: &RgbaImage) -> PixelRect {
+    let x = rect.x.min(image.width().saturating_sub(1));
+    let y = rect.y.min(image.height().saturating_sub(1));
+    PixelRect {
+        x,
+        y,
+        width: rect.width.clamp(1, image.width() - x),
+        height: rect.height.clamp(1, image.height() - y),
+    }
+}
+
+fn open_accessibility_settings(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        const PANE: &str =
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+        if let Err(e) = app.opener().open_url(PANE, None::<&str>) {
+            eprintln!("réglages d'accessibilité : {e}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 #[tauri::command(async)]
 pub fn finish_selection(
     app: AppHandle,
@@ -620,7 +738,12 @@ pub fn finish_selection(
     monitor: usize,
     rect: PixelRect,
 ) -> Result<(), String> {
-    complete(&app, session, monitor, Shot::Region(rect))
+    let shot = if mode_of(&app, monitor) == Some(Mode::Scroll) {
+        Shot::Scroll(rect, None)
+    } else {
+        Shot::Region(rect)
+    };
+    complete(&app, session, monitor, shot)
 }
 
 /// Capture la fenêtre désignée dans la sélection.
@@ -640,7 +763,12 @@ pub fn finish_window(
         .and_then(|s| s.infos.get(monitor))
         .and_then(|i| i.targets.iter().find(|t| t.id == window).cloned())
         .ok_or("fenêtre inconnue")?;
-    complete(&app, session, monitor, Shot::Window(target))
+    let shot = if mode_of(&app, monitor) == Some(Mode::Scroll) {
+        Shot::Scroll(visible_part(&target), Some(target.app))
+    } else {
+        Shot::Window(target)
+    };
+    complete(&app, session, monitor, shot)
 }
 
 /// L'écran entier, demandé depuis la barre.

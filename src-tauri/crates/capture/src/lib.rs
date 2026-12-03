@@ -129,6 +129,89 @@ pub fn pointer() -> Option<(i32, i32)> {
 #[cfg(target_os = "macos")]
 mod macos;
 
+/// Une zone du bureau, en points, dans le repère des écrans.
+#[derive(Debug, Clone, Copy)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Area {
+    pub fn center(&self) -> (f64, f64) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+}
+
+/// Image actuelle d'une zone, nos propres fenêtres comprises : celles-ci doivent
+/// en avoir été retirées.
+pub fn capture_area(area: Area) -> Result<RgbaImage, CaptureError> {
+    let (cx, cy) = area.center();
+    let monitor = xcap::Monitor::from_point(cx as i32, cy as i32)?;
+    let x = (area.x - f64::from(monitor.x()?)).max(0.0);
+    let y = (area.y - f64::from(monitor.y()?)).max(0.0);
+    let width = area.width.min(f64::from(monitor.width()?) - x).max(1.0);
+    let height = area.height.min(f64::from(monitor.height()?) - y).max(1.0);
+    Ok(monitor.capture_region(x as u32, y as u32, width as u32, height as u32)?)
+}
+
+/// Comme [`capture_area`], sans la fenêtre `above` ni ce qui est au-dessus d'elle :
+/// un aperçu flottant n'apparaît pas dans sa propre capture.
+pub fn capture_area_below(area: Area, above: u32) -> Result<RgbaImage, CaptureError> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::capture_below(area, above)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = above;
+        capture_area(area)
+    }
+}
+
+/// Fait défiler ce qui se trouve sous le pointeur, de `points` vers le bas.
+pub fn scroll_down(points: i32) -> Result<(), CaptureError> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::scroll_down(points)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = points;
+        Err(CaptureError(
+            "défilement indisponible sur ce système".into(),
+        ))
+    }
+}
+
+/// Place le pointeur, en points dans le repère des écrans.
+pub fn move_pointer(x: f64, y: f64) -> Result<(), CaptureError> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::move_pointer(x, y)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (x, y);
+        Err(CaptureError("pointeur indisponible sur ce système".into()))
+    }
+}
+
+/// Sur macOS, simuler la molette exige l'autorisation « Accessibilité ».
+/// `request` : à défaut, le système la propose.
+pub fn can_scroll(request: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::can_post_events(request)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = request;
+        false
+    }
+}
+
 /// Sur macOS, indique si l'autorisation « Enregistrement de l'écran » est accordée.
 pub fn has_permission() -> bool {
     #[cfg(target_os = "macos")]

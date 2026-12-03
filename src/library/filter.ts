@@ -1,4 +1,4 @@
-export type Kind = "region" | "window" | "screen" | "copy" | "import";
+export type Kind = "region" | "window" | "screen" | "scroll" | "copy" | "import";
 export interface Capture {
   name: string;
   /** Millisecondes depuis 1970. */
@@ -15,7 +15,7 @@ export interface Capture {
   folder: string | null;
 }
 
-export const KINDS: Record<Kind, string> = { region: "Zone", window: "Fenêtre", screen: "Écran", copy: "Copie annotée", import: "Importée" };
+export const KINDS: Record<Kind, string> = { region: "Zone", window: "Fenêtre", screen: "Écran", scroll: "Défilement", copy: "Copie annotée", import: "Importée" };
 
 /** `days` : 0 pour toutes les dates, 1 pour aujourd'hui, N pour les N derniers jours. */
 export interface Filters {

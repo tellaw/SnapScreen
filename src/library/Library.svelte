@@ -104,6 +104,7 @@
     { mode: "region", label: "Zone", hint: "⌘N" },
     { mode: "window", label: "Fenêtre", hint: "⌃⇧2" },
     { mode: "screen", label: "Écran", hint: "⌃⇧3" },
+    { mode: "scroll", label: "Défilement", hint: "⌃⇧4" },
   ] as const;
   let menu = $state<"capture" | "more" | "about" | null>(null);
   let about = $state<{ version: string; development: boolean } | null>(null);
@@ -298,6 +299,7 @@
           <hr />
           <dl>
             <dt>⌃⇧1 · ⌃⇧2 · ⌃⇧3</dt><dd>Capturer une zone, une fenêtre, l'écran</dd>
+            <dt>⌃⇧4</dt><dd>Capture avec défilement</dd>
             <dt>⌘N</dt><dd>Nouvelle capture de zone</dd>
             <dt>⌘O</dt><dd>Importer des images</dd>
             <dt>⌘F</dt><dd>Rechercher</dd>

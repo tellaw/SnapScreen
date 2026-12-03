@@ -7,6 +7,8 @@ mod library;
 mod metadata;
 mod overlay;
 mod platform;
+mod preview;
+mod scrolling;
 mod settings;
 
 use tauri::{
@@ -18,7 +20,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, ShortcutState};
 
 use settings::Mode;
 
-const SHORTCUTS: [(Mode, &str, Code, &str); 3] = [
+const SHORTCUTS: [(Mode, &str, Code, &str); 4] = [
     (
         Mode::Region,
         "Ctrl+Shift+1",
@@ -36,6 +38,12 @@ const SHORTCUTS: [(Mode, &str, Code, &str); 3] = [
         "Ctrl+Shift+3",
         Code::Digit3,
         "Capturer l'écran",
+    ),
+    (
+        Mode::Scroll,
+        "Ctrl+Shift+4",
+        Code::Digit4,
+        "Capturer avec défilement",
     ),
 ];
 
@@ -57,6 +65,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(overlay::State::from_env())
+        .manage(preview::State::default())
         .invoke_handler(tauri::generate_handler![
             overlay::overlay_ready,
             overlay::frame_pixels,
@@ -73,6 +82,9 @@ pub fn run() {
             library::open_library_folder,
             library::quit_app,
             library::about,
+            preview::scroll_status,
+            preview::scroll_preview,
+            preview::finish_scroll,
             overlay::cancel_selection,
             library::list_captures,
             library::capture_image,

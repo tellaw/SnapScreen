@@ -8,6 +8,12 @@ use tauri::{AppHandle, Manager};
 use crate::{overlay, settings::Mode};
 
 pub fn start_if_requested(app: &AppHandle) {
+    // Essai de la capture avec défilement sur une zone : « x,y,largeur,hauteur ».
+    if let Ok(spec) = std::env::var("SNAPSCREEN_SCROLLTEST") {
+        let app = app.clone();
+        std::thread::spawn(move || scroll_test(&app, &spec));
+        return;
+    }
     let Some(runs) = std::env::var("SNAPSCREEN_BENCH")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
@@ -51,4 +57,46 @@ fn phase(name: &str, settle_seconds: u64) {
     sleep(Duration::from_secs(settle_seconds));
     eprintln!("BENCH phase {name}");
     sleep(Duration::from_secs(3));
+}
+
+fn scroll_test(app: &AppHandle, spec: &str) {
+    let v: Vec<f64> = spec.split(',').filter_map(|n| n.parse().ok()).collect();
+    let [x, y, width, height] = v[..] else {
+        eprintln!("SNAPSCREEN_SCROLLTEST : « x,y,largeur,hauteur » attendu");
+        app.exit(1);
+        return;
+    };
+    let area = snapscreen_capture::Area {
+        x,
+        y,
+        width,
+        height,
+    };
+    sleep(Duration::from_secs(2));
+    let above = crate::preview::show(app, area);
+    sleep(Duration::from_millis(400));
+    let mut steps = 0;
+    let image = crate::scrolling::capture(crate::scrolling::Options {
+        area,
+        above,
+        current: || true,
+        finish: || crate::preview::finish_requested(app),
+        pause: || crate::preview::pause(app),
+        progress: |s: &crate::scrolling::Stitcher| {
+            crate::preview::update(app, s, steps);
+            steps += 1;
+        },
+    });
+    match image {
+        Ok(image) => {
+            eprintln!("BENCH défilement {}x{}", image.width(), image.height());
+            if let Ok(path) = std::env::var("SNAPSCREEN_SCROLLOUT")
+                && let Err(e) = image.save(path)
+            {
+                eprintln!("BENCH enregistrement : {e}");
+            }
+        }
+        Err(e) => eprintln!("BENCH défilement impossible : {e}"),
+    }
+    app.exit(0);
 }

@@ -10,12 +10,15 @@ use core_foundation::{
     string::{CFString, CFStringRef},
 };
 use core_graphics::{
-    event::CGEvent,
+    display::CGDisplay,
+    event::{CGEvent, CGEventTapLocation, ScrollEventUnit},
     event_source::{CGEventSource, CGEventSourceStateID},
+    geometry::CGPoint,
     geometry::CGRect,
     window::{
-        copy_window_info, kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
-        kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowNumber,
+        copy_window_info, create_image, kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds,
+        kCGWindowImageDefault, kCGWindowLayer, kCGWindowListExcludeDesktopElements,
+        kCGWindowListOptionOnScreenBelowWindow, kCGWindowListOptionOnScreenOnly, kCGWindowNumber,
         kCGWindowOwnerName,
     },
 };
@@ -79,6 +82,59 @@ pub fn windows() -> Result<Vec<Window>, CaptureError> {
             window(&info)
         })
         .collect())
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightPostEventAccess() -> bool;
+    fn CGRequestPostEventAccess() -> bool;
+}
+
+pub fn can_post_events(request: bool) -> bool {
+    // SAFETY : fonctions sans argument, disponibles depuis macOS 10.15.
+    unsafe { CGPreflightPostEventAccess() || (request && CGRequestPostEventAccess()) }
+}
+
+pub fn scroll_down(points: i32) -> Result<(), CaptureError> {
+    let failed = || CaptureError("événement de défilement impossible".to_string());
+    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|()| failed())?;
+    // Valeur négative : vers la fin du document.
+    let event = CGEvent::new_scroll_event(source, ScrollEventUnit::PIXEL, 1, -points, 0, 0)
+        .map_err(|()| failed())?;
+    event.post(CGEventTapLocation::HID);
+    Ok(())
+}
+
+pub fn capture_below(area: crate::Area, above: u32) -> Result<image::RgbaImage, CaptureError> {
+    let rect = CGRect::new(
+        &CGPoint::new(area.x, area.y),
+        &core_graphics::geometry::CGSize::new(area.width, area.height),
+    );
+    let image = create_image(
+        rect,
+        kCGWindowListOptionOnScreenBelowWindow,
+        above,
+        kCGWindowImageDefault,
+    )
+    .ok_or_else(|| CaptureError("capture de la zone impossible".to_string()))?;
+    let (width, height) = (image.width(), image.height());
+    let stride = image.bytes_per_row();
+    let data = image.data();
+    let mut pixels = Vec::with_capacity(width * height * 4);
+    for row in data.bytes().chunks_exact(stride).take(height) {
+        pixels.extend_from_slice(&row[..width * 4]);
+    }
+    // BGRA vers RGBA.
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    image::RgbaImage::from_raw(width as u32, height as u32, pixels)
+        .ok_or_else(|| CaptureError("image de la zone incohérente".to_string()))
+}
+
+pub fn move_pointer(x: f64, y: f64) -> Result<(), CaptureError> {
+    CGDisplay::warp_mouse_cursor_position(CGPoint::new(x, y))
+        .map_err(|e| CaptureError(format!("déplacement du pointeur : {e}")))
 }
 
 pub fn pointer() -> Option<(i32, i32)> {
