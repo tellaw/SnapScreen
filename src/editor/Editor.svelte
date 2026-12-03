@@ -1,0 +1,1205 @@
+<script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
+  import Konva from "konva";
+  import { onMount, tick } from "svelte";
+  import { fieldsOf, variantsOf, type Field } from "./fields";
+  import { framed, isFrame, isWritten, unframed } from "./frames";
+  import Icon from "./Icon.svelte";
+  import Inspector, { type Extras } from "./Inspector.svelte";
+  import { ARROWS, BADGES, BUBBLES, SHAPES, boxBetween, emptyDoc, hasTail, hasText, isBoxed, moved, nextId, parseDoc, pasted, reordered, shifted, type ArrowKind, type BadgeKind, type Box, type BubbleKind, type Doc, type Item, type ShapeKind, type Style } from "./model/document";
+  import { createdAt, exportName } from "./model/filename";
+  import { bend, textArea } from "./model/geometry";
+  import { History } from "./model/history";
+  import { defaultStyle, family } from "./model/style";
+  import { FORMATS, copyImage, exportImage, flatten, loadImage, type Format } from "./output";
+  import ShapePanel from "./ShapePanel.svelte";
+  import { dimming, nodeFor } from "./shapes";
+  import Swatches from "./Swatches.svelte";
+  import { KEYS, LABELS, LIBRARY, STAMPS, toolOf, type Tool } from "./tools";
+
+  /** Rail d'outils, par groupes. `shapes` ouvre la bibliothèque de formes. */
+  const RAIL: (Tool | "shapes")[][] = [["select"], ["shapes"], ["text", "step", "stamp"], ["pen", "highlighter"], ["spotlight", "blur", "magnifier"], ["crop"]];
+
+  let container: HTMLDivElement;
+  let textarea = $state<HTMLTextAreaElement>();
+  let stage: Konva.Stage;
+  let layer: Konva.Layer;
+  let overlay: Konva.Layer;
+  let image: HTMLImageElement | null = null;
+  let history = new History<Doc>(emptyDoc());
+
+  let tool = $state<Tool>("arrow");
+  let style = $state.raw<Style>(styleFor("arrow"));
+  let extras = $state.raw<Extras>(storedExtras());
+  /** Cadre des prochains textes ; `text` : aucun. */
+  let frame = $state<Tool>(stored<string>("frame", "text") as Tool);
+  let panel = $state(false);
+  let menu = $state(false);
+  let palette = $state(false);
+  let title = $state("");
+  let items = $state.raw<Item[]>([]);
+  let cropped = $state(false);
+  let size = $state.raw({ width: 0, height: 0 });
+  /** Position de la mini-barre au-dessus de la sélection. */
+  let floating = $state.raw<{ x: number; y: number } | null>(null);
+  /** Objet tout juste tracé, sélectionné d'office : ⌘C copie encore l'image. */
+  let fresh = false;
+  /** Réglage en cours de glissement, pas encore dans l'historique. */
+  let pending: Item[] | null = null;
+  let selected: string[] = [];
+  let selection = $state.raw<Item[]>([]);
+  let clipboard: Item[] = [];
+  let canUndo = $state(false);
+  let canRedo = $state(false);
+  let zoom = $state(1);
+  let fitted = true;
+  let position = { x: 0, y: 0 };
+  let editing = $state.raw<{ item: Item & { text: string }; isNew: boolean; anchor?: { x: number; y: number } } | null>(null);
+  let message = $state("");
+  let exported = $state("");
+  let notice: ReturnType<typeof setTimeout> | undefined;
+  let error = $state("");
+  let ready = $state(false);
+  /** Annotations illisibles : on ne les écrase pas. */
+  let readOnly = false;
+  let saving: Promise<unknown> = Promise.resolve();
+
+  /** Brouillon en cours de tracé. */
+  let draft: { item: Item; x: number; y: number } | null = null;
+  let cropping: { x: number; y: number; box: Box } | null = null;
+  let placing: (Item & { text: string }) | null = null;
+
+  const kind = $derived(selection[0] ? toolOf(selection[0]) : editing ? toolOf(editing.item) : tool);
+  const fields = $derived.by((): Field[] => {
+    const kinds = editing ? [toolOf(editing.item)] : selection.length ? selection.map(toolOf) : [tool];
+    return fieldsOf(kinds[0]!).filter((f) => kinds.every((k) => fieldsOf(k).includes(f)));
+  });
+  const inLibrary = $derived(LIBRARY.includes(tool));
+  const primary = $derived((["fill", "stroke", "textColor"] as const).find((f) => fields.includes(f) && (f !== "fill" || style.fill !== null)) ?? null);
+
+  function stored<T>(key: string, fallback: T): T {
+    try {
+      const value = JSON.parse(localStorage.getItem(key) ?? "null");
+      return value === null ? fallback : typeof fallback === "object" ? { ...fallback, ...value } : value;
+    } catch {
+      return fallback;
+    }
+  }
+  function styleFor(t: Tool): Style {
+    return stored(`look.${t}`, defaultStyle(t));
+  }
+  function storedExtras(): Extras {
+    return stored("extras", { block: 24, dim: 0.55, magnification: 2, symbol: STAMPS[0]! });
+  }
+
+  function choose(t: Tool) {
+    commitText();
+    const refit = tool === "crop" || t === "crop";
+    tool = t;
+    panel = false;
+    style = styleFor(t);
+    select([]);
+    if (refit) fit();
+  }
+
+  /** Modifie la sélection ; `live` n'inscrit rien dans l'historique. */
+  function revise(change: (item: Item) => Item, live: boolean) {
+    const next = history.present.items.map((i) => (selected.includes(i.id) ? change(i) : i));
+    if (!live) {
+      pending = null;
+      commit(next);
+      return;
+    }
+    pending = next;
+    selection = next.filter((i) => selected.includes(i.id));
+    if (selection[0]) style = { ...selection[0].style };
+    render();
+  }
+
+  function setStyle(change: Partial<Style>, live = false) {
+    const targets: Tool[] = editing ? [toolOf(editing.item)] : selection.length ? selection.map(toolOf) : [tool];
+    style = { ...style, ...change };
+    // Chaque outil retrouve son dernier style.
+    if (!live) for (const t of targets) localStorage.setItem(`look.${t}`, JSON.stringify({ ...styleFor(t), ...change }));
+    if (editing) {
+      const item = { ...editing.item, style: { ...editing.item.style, ...change } };
+      editing = { ...editing, item: editing.anchor && item.type === "bubble" ? framed(item, item.shape, item.style, editing.anchor) : item };
+    }
+    else if (selected.length) revise((i) => ({ ...i, style: { ...i.style, ...change } }), live);
+    if (editing) render();
+  }
+
+  function setExtra(change: Partial<Extras>, live = false) {
+    extras = { ...extras, ...change };
+    if (!live) localStorage.setItem("extras", JSON.stringify(extras));
+    if (!selected.length) return;
+    revise((i) => {
+      if (i.type === "blur" && change.block) return { ...i, block: change.block };
+      if (i.type === "spotlight" && change.dim) return { ...i, dim: change.dim };
+      if (i.type === "magnifier" && change.magnification) return { ...i, magnification: change.magnification };
+      if (i.type === "stamp" && change.symbol) return { ...i, symbol: change.symbol };
+      return i;
+    }, live);
+  }
+
+  /** Change le genre de la sélection (une bulle en nuage…), sinon celui de l'outil. */
+  function setVariant(variant: Tool) {
+    if (editing) commitText();
+    if (!selected.length) {
+      if (tool !== "text") return choose(variant);
+      frame = variant;
+      localStorage.setItem("frame", JSON.stringify(variant));
+      return;
+    }
+    revise((i) => {
+      if (!variantsOf(toolOf(i)).includes(variant)) return i;
+      if (isWritten(i)) {
+        if (isFrame(variant)) return framed(i, variant, styleFor(variant));
+        return i.text.trim() ? unframed(i, styleFor("text")) : i;
+      }
+      if (!("shape" in i)) return i;
+      const next = { ...i, shape: variant } as Item;
+      if (variant === "rrect") next.style = { ...i.style, radius: Math.max(32, i.style.radius) };
+      else if (variant === "rect" && i.type === "shape" && i.shape === "rrect") next.style = { ...i.style, radius: 4 };
+      // La flèche pleine se remplit de la couleur du trait qu'elle remplace.
+      else if (variant === "block" && !i.style.fill) next.style = { ...i.style, fill: i.style.stroke ?? "#e5484d", stroke: "#ffffff", strokeWidth: 3 };
+      else if (toolOf(i) === "block") next.style = { ...i.style, stroke: i.style.fill ?? i.style.stroke, strokeWidth: 6 };
+      return next;
+    }, false);
+    if (LIBRARY.includes(tool)) tool = variant;
+  }
+
+  function select(ids: string[]) {
+    selected = ids;
+    selection = history.present.items.filter((i) => ids.includes(i.id));
+    fresh = false;
+    palette = false;
+    follow();
+    render();
+  }
+
+  /** L'inspecteur reflète la sélection, sinon l'outil. */
+  function follow() {
+    const first = selection[0];
+    style = first ? { ...first.style } : styleFor(tool);
+    const defaults = storedExtras();
+    if (!first) extras = defaults;
+    else if (first.type === "blur") extras = { ...defaults, block: first.block };
+    else if (first.type === "spotlight") extras = { ...defaults, dim: first.dim };
+    else if (first.type === "magnifier") extras = { ...defaults, magnification: first.magnification };
+    else if (first.type === "stamp") extras = { ...defaults, symbol: first.symbol };
+  }
+
+  function persist(doc: Doc) {
+    if (readOnly) return;
+    const json = JSON.stringify(doc);
+    // En file : une écriture ancienne ne doit pas en remplacer une plus récente.
+    saving = saving.then(() => invoke("save_document", { json })).catch((e) => (error = `Enregistrement impossible : ${e}`));
+  }
+
+  /** Ferme l'éditeur une fois tout enregistré, et ramène la bibliothèque. */
+  async function backToLibrary() {
+    commitText();
+    // Une dernière écriture : si elle échoue, l'éditeur reste ouvert avec l'erreur.
+    error = "";
+    persist(history.present);
+    await saving;
+    if (error) return;
+    invoke("show_library").catch((e) => (error = String(e)));
+  }
+
+  function changed() {
+    canUndo = history.canUndo;
+    canRedo = history.canRedo;
+    items = history.present.items;
+    cropped = history.present.crop !== null;
+    persist(history.present);
+    select(selected.filter((id) => history.present.items.some((i) => i.id === id)));
+  }
+
+  function commit(items: Item[], crop = history.present.crop) {
+    history.commit({ formatVersion: 2, items, crop });
+    changed();
+  }
+
+  function step(direction: "undo" | "redo") {
+    commitText();
+    pending = null;
+    history[direction]();
+    changed();
+    if (fitted) fit();
+  }
+
+  function remove() {
+    if (!selected.length) return;
+    commit(history.present.items.filter((i) => !selected.includes(i.id)));
+  }
+
+  function paste(copies: Item[]) {
+    if (!copies.length) return;
+    const result = pasted(history.present.items, copies, 24);
+    selected = result.ids;
+    tool = "select";
+    commit(result.items);
+  }
+
+  const duplicate = () => paste(history.present.items.filter((i) => selected.includes(i.id)));
+
+  function uncrop() {
+    tool = "select";
+    commit(history.present.items, null);
+    fit();
+  }
+
+  function pickLayer(id: string, add: boolean) {
+    commitText();
+    if (tool === "crop") choose("select");
+    select(add ? (selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id]) : [id]);
+  }
+
+  /** Ajoute un objet et le laisse sélectionné, prêt à être réglé. */
+  function add(item: Item) {
+    selected = item.type === "pen" || item.type === "highlighter" ? [] : [item.id];
+    commit([...history.present.items, item]);
+    fresh = true;
+  }
+
+  // --- Affichage ---------------------------------------------------------
+
+  /** Zone montrée : le recadrage, ou toute l'image pendant qu'on recadre. */
+  function view(): Box {
+    const full = { x: 0, y: 0, width: image!.naturalWidth, height: image!.naturalHeight };
+    return tool === "crop" ? full : (history.present.crop ?? full);
+  }
+
+  function fit() {
+    if (!image) return;
+    const area = view();
+    fitted = true;
+    zoom = Math.min(1, (stage.width() - 48) / area.width, (stage.height() - 112) / area.height);
+    zoom = Math.max(0.1, zoom);
+    position = { x: (stage.width() - area.width * zoom) / 2 - area.x * zoom, y: (stage.height() - area.height * zoom) / 2 - area.y * zoom };
+    render();
+  }
+
+  function zoomTo(next: number, around = { x: stage.width() / 2, y: stage.height() / 2 }) {
+    commitText();
+    next = Math.min(8, Math.max(0.1, next));
+    position = { x: around.x - ((around.x - position.x) / zoom) * next, y: around.y - ((around.y - position.y) / zoom) * next };
+    zoom = next;
+    fitted = false;
+    render();
+  }
+
+  function render() {
+    if (!image) return;
+    const doc = history.present;
+    const committed = pending ?? doc.items;
+    const shown = draft ? [...committed, draft.item] : committed;
+    const area = view();
+    size = { width: Math.round(area.width), height: Math.round(area.height) };
+    for (const l of [layer, overlay]) {
+      l.destroyChildren();
+      l.position(position);
+      l.scale({ x: zoom, y: zoom });
+    }
+    const content = new Konva.Group({ name: "content", clip: area });
+    content.add(new Konva.Image({ image }));
+    const dim = dimming(shown, image);
+    if (dim) content.add(dim);
+    // La bulle reste visible sous la zone de saisie, sans son texte.
+    const visible = editing ? withEdited(editing).flatMap((i) => (i.id !== editing!.item.id ? [i] : i.type === "bubble" ? [{ ...i, text: "" }] : [])) : shown;
+    for (const item of visible) {
+      const node = nodeFor(item, shown, image);
+      node.draggable(tool !== "crop");
+      (node as Konva.Node).on("dragstart", () => (floating = null));
+      (node as Konva.Node).on("dragend", () => dragged(item.id, node));
+      (node as Konva.Node).on("dblclick dbltap", () => {
+        if (tool !== "crop" && hasText(item)) startText(item, false);
+      });
+      content.add(node);
+    }
+    layer.add(content);
+    showHandles();
+    if (tool === "crop") cropShade(area);
+  }
+
+  /** Poignées de la sélection, et de l'objet survolé s'il n'en fait pas partie. */
+  function showHandles() {
+    overlay.destroyChildren();
+    floating = null;
+    const content = layer.findOne<Konva.Group>(".content");
+    if (!content || tool === "crop" || editing || draft) return;
+    handles(content, selection);
+    const under = history.present.items.find((i) => i.id === hovered);
+    if (under && !selected.includes(under.id)) handles(content, [under]);
+    place(content);
+  }
+
+  /** Pose la mini-barre au-dessus de la sélection, ou dessous faute de place. */
+  function place(content: Konva.Group) {
+    const boxes = selected.flatMap((id) => content.findOne(`#${id}`)?.getClientRect({ skipShadow: true }) ?? []);
+    if (!boxes.length) return;
+    const left = Math.min(...boxes.map((b) => b.x));
+    const top = Math.min(...boxes.map((b) => b.y));
+    const bottom = Math.max(...boxes.map((b) => b.y + b.height));
+    const above = top - 74;
+    const y = above >= 8 ? above : Math.min(stage.height() - 48, bottom + 28);
+    floating = { x: Math.min(stage.width() - 190, Math.max(8, left)), y };
+  }
+
+  function hover(id: string | null) {
+    container.style.cursor = id ? "move" : "";
+    if (id === hovered) return;
+    hovered = id;
+    showHandles();
+  }
+
+  function pointed(e: Konva.KonvaEventObject<PointerEvent>) {
+    // Rien ne change pendant un glissement, ni sur les poignées elles-mêmes.
+    if (e.evt.buttons || draft || cropping || editing || tool === "crop") return;
+    if (e.target !== stage && e.target.getLayer() === overlay) {
+      container.style.cursor = "";
+      return;
+    }
+    const id = e.target === stage ? undefined : e.target.findAncestor(".item", true)?.id();
+    if (id) return hover(id);
+    // Les poignées débordent de la forme : elles restent le temps de les atteindre.
+    const node = hovered ? layer.findOne(`#${hovered}`) : undefined;
+    const at = stage.getPointerPosition();
+    if (node && at) {
+      const box = node.getClientRect();
+      const margin = 64;
+      if (at.x > box.x - margin && at.x < box.x + box.width + margin && at.y > box.y - margin && at.y < box.y + box.height + margin) {
+        container.style.cursor = "";
+        return;
+      }
+    }
+    hover(null);
+  }
+
+  let dropping = false;
+  /** Objet survolé : ses poignées sont proposées quel que soit l'outil. */
+  let hovered: string | null = null;
+
+  /** Report d'un déplacement, pour tous les objets sélectionnés. */
+  function dragged(id: string, node: Konva.Node) {
+    // Konva signale chaque nœud déplacé ensemble : un seul report suffit.
+    if (dropping) return;
+    const item = history.present.items.find((i) => i.id === id);
+    if (!item) return;
+    const origin = "points" in item ? { x: 0, y: 0 } : item;
+    const [dx, dy] = [node.x() - origin.x, node.y() - origin.y];
+    const ids = selected.includes(id) ? selected : [id];
+    selected = ids;
+    dropping = true;
+    queueMicrotask(() => {
+      dropping = false;
+      commit(history.present.items.map((i) => (ids.includes(i.id) ? moved(i, dx, dy) : i)));
+    });
+  }
+
+  function handle(x: number, y: number, apply: (x: number, y: number) => Item) {
+    const dot = new Konva.Circle({ x, y, radius: 6.5 / zoom, fill: "#fff", stroke: "#3d8fe6", strokeWidth: 2 / zoom, draggable: true });
+    dot.on("dragstart", () => (floating = null));
+    dot.on("dragend", () => {
+      const next = apply(dot.x(), dot.y());
+      commit(history.present.items.map((i) => (i.id === next.id ? next : i)));
+    });
+    overlay.add(dot);
+  }
+
+  function handles(content: Konva.Group, group: Item[]) {
+    const only = group.length === 1 ? group[0] : undefined;
+    // Flèches et lignes : on déplace les extrémités, et la courbure.
+    if (only?.type === "arrow") {
+      for (const end of [0, 2]) {
+        handle(only.points[end]!, only.points[end + 1]!, (x, y) => ({ ...only, points: only.points.map((v, i) => (i === end ? x : i === end + 1 ? y : v)) }));
+      }
+      if (only.shape === "curved") {
+        const [cx, cy] = only.control ?? bend(only.points);
+        handle(cx, cy, (x, y) => ({ ...only, control: [x, y] }));
+      }
+      return;
+    }
+    const nodes = group.map((i) => content.findOne(`#${i.id}`)).filter((n) => n !== undefined);
+    if (!nodes.length) return;
+    const transformer = new Konva.Transformer({
+      resizeEnabled: group.every((i) => !["arrow", "step", "badge"].includes(i.type)),
+      // Un flou ou une loupe restent droits : ils découpent des pixels de l'image.
+      rotateEnabled: group.every((i) => ["shape", "text", "stamp", "pen", "highlighter"].includes(i.type)),
+      keepRatio: group.some((i) => i.type === "text" || i.type === "stamp"),
+      flipEnabled: false,
+      ignoreStroke: true,
+      borderStroke: "#3d8fe6",
+      anchorStroke: "#3d8fe6",
+      anchorCornerRadius: 2,
+      anchorSize: 9,
+    });
+    overlay.add(transformer);
+    // Le transformateur vit dans une autre couche de même repère que les objets.
+    transformer.nodes(nodes);
+    transformer.on("transformstart", () => (floating = null));
+    transformer.on("transformend", () => {
+      const next = history.present.items.map((item) => {
+        const node = nodes.find((n) => n.id() === item.id);
+        return node ? transformed(item, node) : item;
+      });
+      commit(next);
+    });
+    if (only?.type === "bubble" && hasTail(only.shape)) {
+      handle(only.tail[0], only.tail[1], (x, y) => ({ ...only, tail: [x, y] }));
+    }
+    if (only?.type === "magnifier") {
+      handle(only.source[0], only.source[1], (x, y) => ({ ...only, source: [x, y] }));
+    }
+  }
+
+  /** Convertit la transformation d'un nœud en géométrie de l'objet. */
+  function transformed(item: Item, node: Konva.Node): Item {
+    const [sx, sy] = [node.scaleX(), node.scaleY()];
+    const rotation = node.rotation();
+    if ("points" in item) {
+      const t = node.getTransform();
+      const apply = (x: number, y: number): [number, number] => {
+        const p = t.point({ x, y });
+        return [p.x, p.y];
+      };
+      const points: number[] = [];
+      for (let i = 0; i < item.points.length; i += 2) points.push(...apply(item.points[i]!, item.points[i + 1]!));
+      if (item.type === "arrow" && item.control) return { ...item, points, control: apply(...item.control) };
+      return { ...item, points };
+    }
+    const at = { x: node.x(), y: node.y(), rotation };
+    // La pointe d'une bulle et la cible d'une loupe restent en place.
+    if (isBoxed(item)) return { ...item, ...at, width: item.width * sx, height: item.height * sy };
+    if (item.type === "text" || item.type === "stamp") {
+      return { ...item, ...at, style: { ...item.style, fontSize: Math.max(8, Math.round(item.style.fontSize * sy)) } };
+    }
+    return { ...item, ...at };
+  }
+
+  function cropShade(area: Box) {
+    const box = cropping?.box ?? history.present.crop;
+    if (!box) return;
+    overlay.add(
+      new Konva.Shape({
+        listening: false,
+        sceneFunc: (c) => {
+          c.beginPath();
+          c.rect(area.x, area.y, area.width, area.height);
+          c.rect(box.x, box.y, box.width, box.height);
+          c.fillStyle = "rgba(0,0,0,0.55)";
+          c.fill("evenodd");
+        },
+      }),
+      new Konva.Rect({ ...box, stroke: "#fff", strokeWidth: 1 / zoom, dash: [6 / zoom, 4 / zoom], listening: false }),
+    );
+  }
+
+  // --- Souris ------------------------------------------------------------
+
+  const pointer = () => layer.getRelativePointerPosition()!;
+
+  function grab(id: string, add: boolean) {
+    if (add) return select(selected.includes(id) ? selected.filter((s) => s !== id) : [...selected, id]);
+    fresh = false;
+    if (selected.includes(id)) return;
+    selected = [id];
+    selection = history.present.items.filter((i) => i.id === id);
+    follow();
+    // Poignées seules : redessiner les objets interromprait le glissement.
+    showHandles();
+  }
+
+  function down(e: Konva.KonvaEventObject<PointerEvent>) {
+    if (!image || e.evt.button !== 0) return;
+    panel = menu = palette = false;
+    if (editing) {
+      commitText();
+      return;
+    }
+    // Poignées : laissées à Konva.
+    if (e.target !== stage && e.target.getLayer() === overlay) return;
+    const { x, y } = pointer();
+    if (tool !== "crop") {
+      const node = e.target === stage ? undefined : e.target.findAncestor(".item", true);
+      // Alt : tracer par-dessus un objet au lieu de le saisir.
+      if (node && e.evt.altKey) node.draggable(false);
+      else if (node) return grab(node.id(), e.evt.shiftKey);
+      if (tool === "select") return select([]);
+      hovered = null;
+      if (selected.length) select([]);
+    }
+    if (tool === "crop") {
+      cropping = { x, y, box: { x, y, width: 0, height: 0 } };
+      return;
+    }
+    const base = { id: nextId(history.present.items), style: { ...styleFor(tool) } };
+    if (tool === "text") {
+      // La saisie s'ouvre au relâchement, sinon l'appui lui retirerait le focus.
+      placing = { ...base, type: "text", x, y, text: "" };
+    } else if (tool === "step") {
+      add({ ...base, type: "step", x, y });
+    } else if (tool === "stamp") {
+      add({ ...base, type: "stamp", x, y, symbol: extras.symbol });
+    } else if (among(BADGES, tool)) {
+      add({ ...base, type: "badge", shape: tool as BadgeKind, x, y });
+    } else {
+      draft = { item: begun(base, x, y), x, y };
+    }
+  }
+
+  const among = (list: readonly string[], t: Tool) => list.includes(t);
+
+  /** Objet qui se trace en glissant. */
+  function begun(base: { id: string; style: Style }, x: number, y: number): Item {
+    const box = { x, y, width: 0, height: 0 };
+    if (among(SHAPES, tool)) return { ...base, ...box, type: "shape", shape: tool as ShapeKind };
+    if (among(BUBBLES, tool)) return { ...base, ...box, type: "bubble", shape: tool as BubbleKind, text: "", tail: [x, y] };
+    if (among(ARROWS, tool)) return { ...base, type: "arrow", shape: tool as ArrowKind, points: [x, y, x, y], control: null };
+    if (tool === "pen" || tool === "highlighter") return { ...base, type: tool, points: [x, y, x, y] };
+    if (tool === "spotlight") return { ...base, ...box, type: "spotlight", dim: extras.dim };
+    if (tool === "magnifier") return { ...base, ...box, type: "magnifier", magnification: extras.magnification, source: [x, y] };
+    return { ...base, ...box, type: "blur", block: extras.block };
+  }
+
+  function move(e: PointerEvent) {
+    if (!draft && !cropping) return;
+    stage.setPointersPositions(e);
+    const { x, y } = pointer();
+    if (cropping) {
+      const area = view();
+      const clamp = (v: number, max: number) => Math.round(Math.min(max, Math.max(0, v)));
+      cropping.box = boxBetween(clamp(cropping.x, area.width), clamp(cropping.y, area.height), clamp(x, area.width), clamp(y, area.height), e.shiftKey);
+    } else if (draft) {
+      const { item } = draft;
+      if (item.type === "pen") item.points.push(x, y);
+      else if (item.type === "highlighter") item.points = [draft.x, draft.y, x, e.shiftKey ? draft.y : y];
+      else if ("points" in item) item.points = [draft.x, draft.y, x, y];
+      else if (item.type === "bubble" && hasTail(item.shape)) {
+        // On tire de la cible vers la bulle.
+        item.width = item.style.fontSize * 8;
+        item.height = item.style.fontSize * (item.shape === "bubble" ? 3 : 4.5);
+        item.x = x - item.width / 2;
+        item.y = y - item.height / 2;
+      } else if (item.type === "magnifier") {
+        // On tire de la zone grossie vers la loupe.
+        item.width = item.height = Math.max(160, Math.min(image!.naturalWidth, image!.naturalHeight) / 4);
+        item.x = x - item.width / 2;
+        item.y = y - item.height / 2;
+      } else if (isBoxed(item)) Object.assign(item, boxBetween(draft.x, draft.y, x, y, e.shiftKey));
+    }
+    render();
+  }
+
+  function up() {
+    if (placing) {
+      startText(placing, true, isFrame(frame));
+      placing = null;
+    }
+    if (cropping) {
+      const { box } = cropping;
+      cropping = null;
+      if (box.width >= 8 && box.height >= 8) {
+        tool = "select";
+        commit(history.present.items, box);
+        fit();
+      } else render();
+    }
+    if (!draft) return;
+    const { item, x, y } = draft;
+    draft = null;
+    const end = pointer();
+    // Un simple clic ne crée pas d'objet invisible.
+    if (Math.hypot(end.x - x, end.y - y) * zoom < 4) render();
+    else if (item.type === "bubble") startText(item, true);
+    else add(item);
+  }
+
+  // --- Texte -------------------------------------------------------------
+
+  /** `fit` : le cadre choisi pour l'outil Texte grandit avec la saisie, depuis le point cliqué. */
+  async function startText(item: Item & { text: string }, isNew: boolean, fit = false) {
+    const anchor = fit && item.type === "text" ? { x: item.x, y: item.y } : undefined;
+    editing = { item: anchor && isWritten(item) && isFrame(frame) ? framed(item, frame, styleFor(frame)) : { ...item }, isNew, anchor };
+    selected = [];
+    selection = [];
+    style = { ...item.style };
+    render();
+    await tick();
+    textarea?.focus();
+  }
+
+  const withEdited = (e: NonNullable<typeof editing>): Item[] => {
+    const rest = history.present.items;
+    // Un texte vide ne laisse rien, même avec le cadre de l'outil Texte.
+    const empty = (e.item.type === "text" || e.anchor) && !e.item.text.trim();
+    if (e.isNew) return empty ? rest : [...rest, e.item];
+    return rest.flatMap((i) => (i.id === e.item.id ? (empty ? [] : [e.item]) : [i]));
+  };
+
+  function commitText() {
+    if (!editing) return;
+    const next = withEdited(editing);
+    const { id } = editing.item;
+    editing = null;
+    selected = [id];
+    commit(next);
+    fresh = true;
+  }
+
+  function typed(text: string) {
+    if (!editing) return;
+    const item = { ...editing.item, text };
+    editing = { ...editing, item: editing.anchor && item.type === "bubble" ? framed(item, item.shape, item.style, editing.anchor) : item };
+    // Fermer la fenêtre pendant la saisie ne perd rien.
+    persist({ ...history.present, items: withEdited(editing) });
+  }
+
+  function textStyle(e: NonNullable<typeof editing>) {
+    const { item } = e;
+    const s = item.style;
+    const font = s.fontSize * zoom;
+    const look = `font-size:${font}px;font-family:${family(s.font)};font-weight:${s.bold ? "bold" : "normal"};font-style:${s.italic ? "italic" : "normal"};color:${s.textColor};`;
+    const rows = item.text.split("\n");
+    if (item.type === "bubble") {
+      const area = textArea(item.shape, item.width, item.height);
+      const top = Math.max(0, (area.height * zoom - rows.length * font) / 2);
+      return `${look}left:${position.x + (item.x + area.x) * zoom}px;top:${position.y + (item.y + area.y) * zoom}px;width:${area.width * zoom}px;height:${area.height * zoom}px;padding-top:${top}px;text-align:center;white-space:pre-wrap;`;
+    }
+    const at = item as Extract<Item, { type: "text" }>;
+    return `${look}left:${position.x + at.x * zoom}px;top:${position.y + at.y * zoom}px;width:${Math.max(4, ...rows.map((r) => r.length)) + 2}ch;height:${rows.length * font + 4}px;`;
+  }
+
+  // --- Sortie ------------------------------------------------------------
+
+  function announce(text: string, file = "") {
+    message = text;
+    exported = file;
+    clearTimeout(notice);
+    notice = setTimeout(() => (message = exported = ""), 5000);
+  }
+
+  async function output(action: (png: Uint8Array) => Promise<void>) {
+    commitText();
+    try {
+      await action(await flatten(image!, history.present));
+      error = "";
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  const copy = () => output(async (png) => (await copyImage(png), announce("Image copiée")));
+  const keepCopy = () => output(async (png) => (await invoke("save_copy", png), announce("Copie ajoutée à la bibliothèque")));
+  const exportAs = (format: Format) =>
+    output(async (png) => {
+      const [name, title] = await Promise.all([invoke<string>("editor_capture"), invoke<string | null>("editor_title")]);
+      const file = await exportImage(png, format, exportName(title, createdAt(name, Date.now())));
+      announce(`Dans Téléchargements : ${file}`, file);
+    });
+
+  // --- Clavier -----------------------------------------------------------
+
+  function key(e: KeyboardEvent) {
+    if (!ready || editing) return;
+    if ((e.target as HTMLElement).matches?.("input, select")) return;
+    const command = e.metaKey || e.ctrlKey;
+    const k = e.key.toLowerCase();
+    if (command) {
+      if (k === "z") step(e.shiftKey ? "redo" : "undo");
+      else if (k === "y") step("redo");
+      else if (k === "c") {
+        if (selection.length && !fresh) clipboard = structuredClone(selection);
+        else copy();
+      } else if (k === "x") {
+        clipboard = structuredClone(selection);
+        remove();
+      } else if (k === "v") paste(clipboard);
+      else if (k === "d") duplicate();
+      else if (k === "s") exportAs("png");
+      else if (k === "a") {
+        tool = "select";
+        select(history.present.items.map((i) => i.id));
+      } else if (e.code === "Digit0") fit();
+      else if (e.code === "Digit1") zoomTo(1);
+      else return;
+      e.preventDefault();
+      return;
+    }
+    const found = (Object.keys(KEYS) as Tool[]).find((t) => KEYS[t]!.toLowerCase() === k);
+    if (found) choose(found);
+    else if (k === "f") panel = !panel;
+    else if (k === "delete" || k === "backspace") remove();
+    else if (k === "escape") {
+      if (panel || menu || palette) panel = menu = palette = false;
+      else select([]);
+    }
+    else if ((k === "[" || k === "]") && selected.length) commit(reordered(history.present.items, selected, k === "]" ? "front" : "back"));
+    else if (k.startsWith("arrow") && selected.length) {
+      const d = e.shiftKey ? 10 : 1;
+      const dx = k === "arrowleft" ? -d : k === "arrowright" ? d : 0;
+      const dy = k === "arrowup" ? -d : k === "arrowdown" ? d : 0;
+      commit(history.present.items.map((i) => (selected.includes(i.id) ? moved(i, dx, dy) : i)));
+    } else return;
+    e.preventDefault();
+  }
+
+  function wheel(e: WheelEvent) {
+    e.preventDefault();
+    if (!image) return;
+    // Le pincement du pavé tactile arrive avec Ctrl.
+    if (e.ctrlKey || e.metaKey) {
+      zoomTo(zoom * Math.exp(-e.deltaY / 200), { x: e.offsetX, y: e.offsetY });
+    } else {
+      commitText();
+      position = { x: position.x - e.deltaX, y: position.y - e.deltaY };
+      fitted = false;
+      render();
+    }
+  }
+
+  onMount(() => {
+    stage = new Konva.Stage({ container, width: container.clientWidth, height: container.clientHeight });
+    layer = new Konva.Layer();
+    overlay = new Konva.Layer();
+    stage.add(layer, overlay);
+    stage.on("pointerdown", down);
+    stage.on("pointermove", pointed);
+    container.addEventListener("wheel", wheel, { passive: false });
+    const resize = new ResizeObserver(() => {
+      stage.size({ width: container.clientWidth, height: container.clientHeight });
+      if (fitted) fit();
+      else render();
+    });
+    resize.observe(container);
+
+    let dispose = () => {};
+    (async () => {
+      try {
+        const bytes = await invoke<ArrayBuffer>("editor_image");
+        const { image: loaded, release } = await loadImage(bytes);
+        dispose = release;
+        try {
+          const json = await invoke<string | null>("load_document");
+          if (json) history = new History(parseDoc(json));
+        } catch (e) {
+          readOnly = true;
+          error = `${e} — les modifications ne seront pas enregistrées.`;
+        }
+        image = loaded;
+        items = history.present.items;
+        cropped = history.present.crop !== null;
+        ready = true;
+        invoke<string | null>("editor_title").then((t) => (title = t ?? "")).catch(() => {});
+        fit();
+      } catch (e) {
+        error = String(e);
+      }
+    })();
+
+    return () => {
+      resize.disconnect();
+      stage.destroy();
+      dispose();
+    };
+  });
+</script>
+
+<svelte:window onkeydown={key} onpointermove={move} onpointerup={up} />
+
+<div class="editor">
+  <header>
+    <svg class="logo" width="26" height="26" viewBox="0 0 32 32" role="img" aria-label="SnapScreen">
+      <defs><linearGradient id="logo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b97ff" /><stop offset="1" stop-color="#0a56c8" /></linearGradient></defs>
+      <rect width="32" height="32" rx="9" fill="url(#logo)" />
+      <path d="M9 13V11a2 2 0 0 1 2-2h2M19 9h2a2 2 0 0 1 2 2v2M23 19v2a2 2 0 0 1-2 2h-2M13 23h-2a2 2 0 0 1-2-2v-2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" />
+      <circle cx="16" cy="16" r="2.6" fill="#fff" />
+    </svg>
+    <button class="text back" title="Fermer et revenir à la bibliothèque" onclick={backToLibrary}>
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>Bibliothèque
+    </button>
+    <span class="title">{title || "Capture"}</span>
+    <span class="status" role="status">{message}</span>
+    {#if exported}
+      <button class="link" onclick={() => invoke("reveal_export", { name: exported }).catch((e) => (error = String(e)))}>Afficher</button>
+    {/if}
+    <button class="square" aria-label="Annuler" title="Annuler (⌘Z)" disabled={!canUndo} onclick={() => step("undo")}><Icon name="undo" size={19} /></button>
+    <button class="square" aria-label="Rétablir" title="Rétablir (⇧⌘Z)" disabled={!canRedo} onclick={() => step("redo")}><Icon name="redo" size={19} /></button>
+    <button class="text" title="Ajouter une copie annotée à la bibliothèque" disabled={!ready} onclick={keepCopy}>Dupliquer</button>
+    <div class="menu">
+      <button class="secondary" aria-haspopup="menu" aria-expanded={menu} disabled={!ready} onclick={() => (menu = !menu)}>
+        <Icon name="export" size={16} />Exporter<Icon name="chevron" size={14} />
+      </button>
+      {#if menu}
+        <div class="items" role="menu">
+          {#each FORMATS as format (format.id)}
+            <button role="menuitem" onclick={() => { menu = false; exportAs(format.id); }}>
+              <span>{format.label}</span><span class="hint">{format.id === "png" ? "⌘S" : ""}</span>
+            </button>
+          {/each}
+          <p>Enregistré dans Téléchargements</p>
+        </div>
+      {/if}
+    </div>
+    <button class="primary" title="Copier l'image (⌘C)" disabled={!ready} onclick={copy}><Icon name="duplicate" size={16} />Copier</button>
+  </header>
+
+  {#if error}
+    <p class="error" role="alert">{error}</p>
+  {/if}
+
+  <div class="main">
+    <nav aria-label="Outils">
+      {#each RAIL as group, index (index)}
+        {#if index}<span class="rule"></span>{/if}
+        {#each group as entry (entry)}
+          {#if entry === "shapes"}
+            <button class="tool more" class:active={inLibrary} aria-pressed={inLibrary} aria-expanded={panel} aria-label="Formes et bulles" title="Formes et bulles (F){inLibrary ? ` : ${LABELS[tool]}` : ''}" disabled={!ready} onclick={() => (panel = !panel)}>
+              <Icon name={inLibrary ? tool : "shapes"} />
+            </button>
+          {:else}
+            <button class="tool" class:active={tool === entry} aria-pressed={tool === entry} aria-label={LABELS[entry]} title="{LABELS[entry]}{KEYS[entry] ? ` (${KEYS[entry]})` : ''}" disabled={!ready} onclick={() => choose(entry)}>
+              <Icon name={entry} />
+            </button>
+          {/if}
+        {/each}
+      {/each}
+    </nav>
+
+    <div class="workspace" class:drawing={tool !== "select"}>
+      <div class="canvas" bind:this={container}></div>
+      {#if editing}
+        <textarea bind:this={textarea} aria-label="Texte" style={textStyle(editing)} value={editing.item.text} spellcheck="false"
+          oninput={(e) => typed(e.currentTarget.value)}
+          onblur={(e) => {
+            // Un réglage dans l'inspecteur valide la saisie ; le texte reste sélectionné.
+            if (e.currentTarget.isConnected) commitText();
+          }}
+          onkeydown={(e) => {
+            if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
+              // La touche ne doit pas aussi désélectionner le texte validé.
+              e.stopPropagation();
+              commitText();
+            }
+          }}></textarea>
+      {/if}
+
+      {#if floating && selection.length}
+        <div class="floating" role="toolbar" aria-label="Objet" tabindex="-1" style="left:{floating.x}px;top:{floating.y}px" onmousedown={(e) => (e.target as HTMLElement).closest("button") && e.preventDefault()}>
+          <button aria-label="Dupliquer la sélection" title="Dupliquer (⌘D)" onclick={duplicate}><Icon name="duplicate" size={16} /></button>
+          {#if selection.length === 1 && hasText(selection[0]!)}
+            <button aria-label="Modifier le texte" title="Modifier le texte (double-clic)" onclick={() => { const item = selection[0]!; if (hasText(item)) startText(item, false); }}><Icon name="edit" size={16} /></button>
+          {/if}
+          {#if primary}
+            <span class="rule"></span>
+            <button aria-label="Couleur" aria-expanded={palette} onclick={() => (palette = !palette)}><span class="dot" style:background={style[primary]}></span></button>
+          {/if}
+          <button class="danger" aria-label="Supprimer la sélection" title="Supprimer (⌫)" onclick={remove}><Icon name="trash" size={16} /></button>
+          {#if palette && primary}
+            <div class="palette">
+              <Swatches value={style[primary]} nullable={primary !== "textColor"} pick={(color) => { palette = false; setStyle({ [primary!]: color }); }} />
+            </div>
+          {/if}
+        </div>
+      {/if}
+
+      {#if panel}
+        <ShapePanel {tool} pick={choose} />
+      {/if}
+
+      <span class="dimensions">{size.width} × {size.height} px</span>
+      <div class="zoom">
+        <button aria-label="Zoom arrière" disabled={!ready} onclick={() => zoomTo(zoom / 1.25)}><Icon name="minus" size={16} /></button>
+        <button class="level" title="Ajuster à la fenêtre (⌘0)" disabled={!ready} onclick={fit}>{Math.round(zoom * 100)} %</button>
+        <button aria-label="Zoom avant" disabled={!ready} onclick={() => zoomTo(zoom * 1.25)}><Icon name="plus" size={16} /></button>
+      </div>
+    </div>
+
+    <Inspector {kind} {frame} count={selection.length} {fields} {style} {extras} {items} selected={selection.map((i) => i.id)} {cropped}
+      {setStyle} {setExtra} {setVariant} {duplicate} {remove} {uncrop} {pickLayer}
+      shiftLayer={(id, by) => commit(shifted(history.present.items, id, by))} />
+  </div>
+</div>
+
+<style>
+  :global(:root) {
+    color-scheme: dark;
+    font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  :global(body) {
+    margin: 0;
+    background: #1e1e20;
+    color: #f5f5f7;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .editor {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+  header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    height: 52px;
+    padding: 0 14px 0 16px;
+    border-bottom: 1px solid rgb(255 255 255 / 6%);
+  }
+  .logo {
+    flex: none;
+  }
+  .back {
+    gap: 4px;
+    padding: 0 12px 0 6px;
+    color: #d8d8dd;
+  }
+  .back svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .title {
+    overflow: hidden;
+    color: #a1a1a8;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .status {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: #a1a1a8;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  button {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  button:hover:enabled {
+    background: rgb(255 255 255 / 8%);
+  }
+  button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .link {
+    height: 34px;
+    padding: 0 10px;
+    color: #8ec2ff;
+  }
+  .square {
+    width: 34px;
+    height: 34px;
+    color: #d8d8dd;
+  }
+  .text,
+  .secondary,
+  .primary {
+    gap: 7px;
+    height: 34px;
+    padding: 0 14px;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .secondary {
+    border: 1px solid rgb(255 255 255 / 10%);
+    background: #2a2a2e;
+    font-weight: 600;
+  }
+  .primary,
+  .primary:hover:enabled {
+    background: #0a6cd6;
+    color: #fff;
+    font-weight: 600;
+  }
+  .menu {
+    position: relative;
+  }
+  .items {
+    position: absolute;
+    top: 40px;
+    right: 0;
+    z-index: 5;
+    width: 220px;
+    padding: 5px;
+    border: 1px solid rgb(255 255 255 / 12%);
+    border-radius: 12px;
+    background: #1f1f22;
+    box-shadow: 0 14px 44px rgb(0 0 0 / 50%);
+  }
+  .items button {
+    justify-content: space-between;
+    box-sizing: border-box;
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+  }
+  .items p {
+    margin: 4px 10px;
+    color: #a1a1a8;
+    font-size: 11px;
+  }
+  .hint {
+    color: #a1a1a8;
+  }
+  .error {
+    margin: 0;
+    padding: 6px 16px;
+    color: #ff8a80;
+  }
+  .main {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  nav {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    width: 68px;
+    padding: 10px 0;
+    overflow-y: auto;
+    border-right: 1px solid rgb(255 255 255 / 6%);
+    background: #18181a;
+  }
+  .rule {
+    flex: none;
+    width: 30px;
+    height: 1px;
+    margin: 3px 0;
+    background: rgb(255 255 255 / 14%);
+  }
+  .tool {
+    position: relative;
+    width: 44px;
+    height: 40px;
+    border-radius: 11px;
+    color: #d8d8dd;
+  }
+  .tool.active,
+  .tool.active:hover:enabled {
+    background: #0a6cd6;
+    color: #fff;
+  }
+  .more::after {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    border: 3.5px solid transparent;
+    border-right-color: currentColor;
+    border-bottom-color: currentColor;
+    opacity: 0.75;
+    content: "";
+  }
+  .workspace {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    background: #2b2b2f;
+  }
+  .drawing {
+    cursor: crosshair;
+  }
+  .canvas {
+    position: absolute;
+    inset: 0;
+  }
+  textarea {
+    position: absolute;
+    box-sizing: border-box;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    outline: 1px dashed #3d8fe6;
+    background: transparent;
+    line-height: 1;
+    white-space: pre;
+    overflow: hidden;
+    resize: none;
+  }
+  .floating,
+  .zoom {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid rgb(255 255 255 / 12%);
+    border-radius: 11px;
+    background: #1f1f22;
+    box-shadow: 0 8px 22px rgb(0 0 0 / 40%);
+    cursor: default;
+  }
+  .floating {
+    z-index: 2;
+  }
+  .floating button,
+  .zoom button {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    color: #d8d8dd;
+  }
+  .floating .rule {
+    width: 1px;
+    height: 18px;
+    margin: 0 2px;
+  }
+  .floating .danger {
+    color: #ff8a80;
+  }
+  .dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgb(128 128 128 / 60%);
+  }
+  .palette {
+    position: absolute;
+    top: 44px;
+    left: 0;
+  }
+  .zoom {
+    right: 16px;
+    bottom: 12px;
+    padding: 3px;
+  }
+  .zoom .level {
+    width: auto;
+    min-width: 56px;
+    font-weight: 600;
+  }
+  .dimensions {
+    position: absolute;
+    bottom: 22px;
+    left: 18px;
+    color: #a1a1a8;
+    font-size: 12px;
+    pointer-events: none;
+  }
+</style>

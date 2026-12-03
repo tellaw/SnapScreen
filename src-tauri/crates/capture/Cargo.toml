@@ -1,0 +1,12 @@
+[package]
+name = "snapscreen-capture"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+xcap = "0.9.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.25"
+core-foundation = "0.10"

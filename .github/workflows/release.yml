@@ -1,0 +1,65 @@
+# À chaque push sur main : tests, build macOS (Apple Silicon et Intel) et
+# publication du .dmg dans les Releases GitHub. Numéro : 0.1.<n° du build>.
+name: Release macOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Dépendances
+        run: npm ci
+
+      - name: Version
+        id: version
+        run: |
+          base=$(node -p "require('./src-tauri/tauri.conf.json').version.split('.').slice(0, 2).join('.')")
+          version="$base.${{ github.run_number }}"
+          node scripts/bump.mjs "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Tests
+        run: |
+          npm run check
+          npm test
+          cargo test --manifest-path src-tauri/Cargo.toml --workspace
+
+      - name: Build
+        run: npx tauri build --target universal-apple-darwin
+
+      - name: Publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dmg=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          gh release create "v$VERSION" "$dmg" \
+            --title "SnapScreen $VERSION" \
+            --target "$GITHUB_SHA" \
+            --generate-notes

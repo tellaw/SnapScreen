@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "editor",
+  "description": "Éditeur : commandes de l'application uniquement",
+  "windows": ["editor-*"],
+  "permissions": []
+}

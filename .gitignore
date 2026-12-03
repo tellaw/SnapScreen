@@ -1,0 +1,10 @@
+.DS_Store
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+bench/results/
+
+# Captures réelles : contenu de travail privé.
+design/captures/bibliotheque-reelle.png
+.idea/
