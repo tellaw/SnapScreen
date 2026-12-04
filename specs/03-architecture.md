@@ -1,5 +1,42 @@
 # 03 — Architecture
 
+La suite décrit la cible ; les écarts du code actuel sont listés ici.
+
+## État actuel (0.1.3)
+
+| Sujet | Cible | Réalisé |
+|---|---|---|
+| Capture | ScreenCaptureKit, trait `CaptureBackend` | `xcap` et CoreGraphics dans `crates/capture`, sans trait |
+| Découpage Rust | Crates `capture`, `imaging`, `library`… | Crate `capture` ; le reste en modules de `src-tauri/src` |
+| Base locale | SQLite, FTS5 | Fichiers PNG et JSON ; recherche dans le webview |
+| Journalisation | `tracing` avec rotation | Sortie d'erreur seulement |
+| Tests TS | Vitest | `node --test` |
+| Extensions Tauri | | Raccourcis globaux, ouverture, presse-papiers, mise à jour, dialogues, instance unique, démarrage automatique |
+| Intégration continue | macOS et Windows, audit | Release macOS à chaque push sur `main` |
+
+Modules : `overlay` (sélection et session), `scrolling` et `preview` (défilement),
+`editor`, `library`, `folders`, `metadata`, `export`, `settings`, `shortcuts`,
+`preferences`, `platform`
+(AppKit), `launcher` (décompte), `updates`, `bench`. Interface : `src/overlay`,
+`editor` (dont `model/`, TypeScript pur), `library`, `preferences`, `scroll`,
+`countdown`, `lib` (partagé).
+
+Tenu : image transmise en binaire, CSP stricte, permissions par fenêtre, aucune
+commande n'accepte de chemin arbitraire.
+
+### Défilement automatique
+
+La zone défile par événements de molette sous le pointeur, en petits pas. Les
+images successives sont raccordées en comparant les lignes par bandes verticales :
+chaque bande vote pour un décalage, les bandes immobiles sont écartées, et la
+couture passe au milieu de la zone commune.
+
+### Mises à jour
+
+L'application lit `latest.json` de la dernière release GitHub ; l'archive est
+signée (clé publique dans `tauri.conf.json`, clé privée hors dépôt et dans les
+secrets GitHub).
+
 ## Choix du socle
 
 | Option | Poids | Multiplateforme | Éditeur riche | Verdict |

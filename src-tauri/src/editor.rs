@@ -93,10 +93,30 @@ pub fn load_document(window: WebviewWindow) -> Result<Option<String>, String> {
     }
 }
 
-/// Écriture atomique : fichier temporaire puis renommage.
+/// Retire pour de bon ce qui entoure `area`. `document` porte les annotations
+/// replacées sur la nouvelle image.
+#[tauri::command(async)]
+pub fn crop_capture(
+    window: WebviewWindow,
+    area: library::Area,
+    document: String,
+) -> Result<(), String> {
+    let app = window.app_handle();
+    let name = name_of(&window)?;
+    library::crop(app, &name, area)?;
+    write_document(app, &name, &document)?;
+    library::notify_changed(app);
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub fn save_document(window: WebviewWindow, json: String) -> Result<(), String> {
-    let path = document_path(window.app_handle(), &name_of(&window)?)?;
+    write_document(window.app_handle(), &name_of(&window)?, &json)
+}
+
+/// Écriture atomique : fichier temporaire puis renommage.
+pub fn write_document(app: &AppHandle, name: &str, json: &str) -> Result<(), String> {
+    let path = document_path(app, name)?;
     let parent = path.parent().ok_or("dossier des documents introuvable")?;
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let temporary = path.with_extension("tmp");

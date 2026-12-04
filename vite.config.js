@@ -11,6 +11,6 @@ export default defineConfig({
     watch: { ignored: ["**/src-tauri/**"] },
   },
   build: {
-    rollupOptions: { input: { overlay: "overlay.html", library: "library.html", editor: "editor.html", countdown: "countdown.html", scroll: "scroll.html" } },
+    rollupOptions: { input: { overlay: "overlay.html", library: "library.html", editor: "editor.html", countdown: "countdown.html", scroll: "scroll.html", preferences: "preferences.html" } },
   },
 });

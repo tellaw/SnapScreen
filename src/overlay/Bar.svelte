@@ -1,9 +1,10 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
+  import { shortcutText, type Shortcuts } from "../lib/shortcuts";
 
   export type Choice = "region" | "window" | "screen" | "scroll";
-  type Settings = { delaySeconds: number; openEditor: boolean; copy: boolean };
+  type Settings = { delaySeconds: number; openEditor: boolean; copy: boolean; shortcuts: Shortcuts };
 
   let { mode, choose }: { mode: "region" | "window" | "scroll"; choose: (choice: Choice) => void } = $props();
 
@@ -62,7 +63,7 @@
         <button class="mode" class:active={mode === m.id} aria-pressed={mode === m.id} title="{m.label} (touche {m.key})" onclick={() => choose(m.id)}>
           {@render icon(m.icon, 19)}
           {m.label}
-          <span class="shortcut">⌃⇧{m.key}</span>
+          {#if settings.shortcuts[m.id].keys}<span class="shortcut">{shortcutText(settings.shortcuts[m.id])}</span>{/if}
         </button>
       {/each}
     </div>

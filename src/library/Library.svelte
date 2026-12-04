@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shortcutText, type Shortcuts } from "../lib/shortcuts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
@@ -101,11 +102,12 @@
 
   // SnapScreen n'a pas de menu en haut de l'écran : ses commandes sont ici.
   const CAPTURES = [
-    { mode: "region", label: "Zone", hint: "⌘N" },
-    { mode: "window", label: "Fenêtre", hint: "⌃⇧2" },
-    { mode: "screen", label: "Écran", hint: "⌃⇧3" },
-    { mode: "scroll", label: "Défilement", hint: "⌃⇧4" },
+    { mode: "region", label: "Zone", title: "Capturer une zone" },
+    { mode: "window", label: "Fenêtre", title: "Capturer une fenêtre" },
+    { mode: "screen", label: "Écran", title: "Capturer l'écran" },
+    { mode: "scroll", label: "Défilement", title: "Capture avec défilement" },
   ] as const;
+  let shortcuts = $state<Shortcuts | null>(null);
   let menu = $state<"capture" | "more" | "about" | null>(null);
   let about = $state<{ version: string; development: boolean } | null>(null);
 
@@ -143,6 +145,9 @@
     } else if (shortcut === "o") {
       e.preventDefault();
       if (!importing) picker.click();
+    } else if (shortcut === ",") {
+      e.preventDefault();
+      act("show_preferences");
     } else if (shortcut === "q") {
       e.preventDefault();
       act("quit_app");
@@ -243,9 +248,14 @@
   }
 
   onMount(() => {
+    invoke<{ shortcuts: Shortcuts }>("get_settings").then((s) => (shortcuts = s.shortcuts), (e) => (error = String(e)));
+    const changed = listen<Shortcuts>("shortcuts-changed", (e) => (shortcuts = e.payload));
     const unlisten = listen("library-changed", refresh);
     unlisten.then(refresh);
-    return () => void unlisten.then((stop) => stop());
+    return () => {
+      void unlisten.then((stop) => stop());
+      void changed.then((stop) => stop());
+    };
   });
 </script>
 
@@ -266,7 +276,7 @@
       {#if menu === "capture"}
         <div class="items" role="menu">
           {#each CAPTURES as c (c.mode)}
-            <button role="menuitem" onclick={() => capture(c.mode)}><span>{c.label}</span><span class="hint">{c.hint}</span></button>
+            <button role="menuitem" onclick={() => capture(c.mode)}><span>{c.label}</span><span class="hint">{shortcutText(shortcuts?.[c.mode]) || (c.mode === "region" ? "⌘N" : "")}</span></button>
           {/each}
         </div>
       {/if}
@@ -282,6 +292,7 @@
       <button aria-label="Plus d'actions" title="Plus d'actions" aria-haspopup="menu" aria-expanded={menu === "more"} onclick={() => toggle("more")}>⋯</button>
       {#if menu === "more"}
         <div class="items right" role="menu">
+          <button role="menuitem" onclick={() => act("show_preferences")}><span>Réglages…</span><span class="hint">⌘,</span></button>
           <button role="menuitem" onclick={() => act("open_library_folder")}><span>Ouvrir le dossier des captures</span></button>
           <hr />
           <button role="menuitem" onclick={() => act("quit_app")}><span>Quitter SnapScreen</span><span class="hint">⌘Q</span></button>
@@ -298,8 +309,9 @@
           </span>
           <hr />
           <dl>
-            <dt>⌃⇧1 · ⌃⇧2 · ⌃⇧3</dt><dd>Capturer une zone, une fenêtre, l'écran</dd>
-            <dt>⌃⇧4</dt><dd>Capture avec défilement</dd>
+            {#each CAPTURES as c (c.mode)}
+              {#if shortcuts?.[c.mode].keys}<dt>{shortcutText(shortcuts[c.mode])}</dt><dd>{c.title}</dd>{/if}
+            {/each}
             <dt>⌘N</dt><dd>Nouvelle capture de zone</dd>
             <dt>⌘O</dt><dd>Importer des images</dd>
             <dt>⌘F</dt><dd>Rechercher</dd>
@@ -367,7 +379,10 @@
             e.dataTransfer?.setData(CAPTURE, capture.name);
           }}>
           <button class="preview" aria-label="Ouvrir la capture du {when}" onclick={() => run("open_capture", capture.name)}>
-            <Thumbnail name={capture.name} />
+            <!-- Recalculée quand les dimensions changent, après un recadrage. -->
+            {#key `${capture.width}x${capture.height}`}
+              <Thumbnail name={capture.name} />
+            {/key}
           </button>
           <div class="title">
             <button class="star" class:on={capture.favorite} aria-pressed={capture.favorite} aria-label="Favori" title="Favori" onclick={() => describe(capture, { favorite: !capture.favorite })}>{capture.favorite ? "★" : "☆"}</button>

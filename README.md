@@ -1,7 +1,8 @@
 # SnapScreen
 
-Capture d'écran et annotation pour macOS et Windows. État : **prototypes** (phase 0).
-Voir [specs/](specs/README.md) et les [résultats des prototypes](specs/08-resultats-prototypes.md).
+Capture d'écran et annotation. État : en développement, **macOS uniquement** ;
+Windows est prévu. Voir [specs/](specs/README.md) et le
+[plan des lots](specs/07-plan.md).
 
 ## Développement
 
@@ -14,6 +15,13 @@ npm run tauri build -- --bundles app   # SnapScreen.app
 npm run check                          # vérification des types
 npm test                               # tests du modèle de l'éditeur
 ```
+
+Au premier lancement, une fenêtre d'accueil guide les autorisations ; elle revient
+tant que l'enregistrement de l'écran manque. **Réglages…** (barre des menus, ou
+`⌘,` depuis la bibliothèque) permet de changer les raccourcis cités ci-dessous, de
+lancer SnapScreen à l'ouverture de session et de couper la recherche de mises à
+jour. L'application installée n'a qu'une instance : la relancer ouvre la
+bibliothèque.
 
 L'application vit dans la barre des menus, sans icône dans le Dock : c'est ce qui
 permet à la bibliothèque et aux éditeurs de s'ouvrir sur l'espace qu'on regarde,
@@ -44,6 +52,9 @@ dans le dossier, mettre à la corbeille. On peut y nommer une capture, la décri
 l'étiqueter (« Détails… »), la mettre en favori, chercher (`⌘F`) par nom, description,
 étiquette, application, type ou date, et filtrer. Le
 type et l'application ne sont connus que pour les captures récentes.
+Dans l'éditeur, un **cadre bleu à poignées** entoure l'image : en tirant une
+poignée, la partie retirée est grisée ; **Recadrer** ou `⌘S` l'enlève pour de bon,
+`Échap` annule. L'original part à la corbeille et les annotations suivent.
 La colonne de gauche range les captures en **dossiers et sous-dossiers** : « + Dossier »,
 « + Sous-dossier », renommer, supprimer (le contenu remonte d'un niveau). On range
 une capture en la glissant sur un dossier ou avec la liste sous sa vignette ; un

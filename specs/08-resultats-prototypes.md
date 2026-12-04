@@ -1,5 +1,12 @@
 # 08 — Résultats des prototypes
 
+## Constats depuis les prototypes (3 et 4 décembre 2026)
+
+- **Autorisation d'écran** accordée depuis : captures réelles vérifiées à l'usage ; l'overlay s'affiche en 180 à 200 ms environ (essais isolés). La réserve ci-dessous ne vaut que pour la série de mesures initiale.
+- **Espaces macOS** : une application présente dans le Dock voit ses nouvelles fenêtres rangées sur un autre bureau qu'un espace en plein écran. Rester « accessoire » règle le problème. La tentative de panneau non activant pour la sélection a été abandonnée.
+- **Défilement** : la barre d'outils translucide de Chrome interdit de comparer des en-têtes strictement ; sur un site d'actualité, décor fixe et colonne collante imposent un raccord par bandes. Essais : page de 200 lignes entière (21 042 px) ; 20minutes.fr jusqu'à 17 714 px.
+- **Limites du défilement** : éléments fixes répétés ; arrêt si le contenu bouge seul (carrousel, publicité) ; faire défiler soi-même pendant la capture peut rompre le raccord.
+
 Mesures du 3 décembre 2026. Poste : MacBook Apple M2, 16 Go, macOS 27.2.1, un
 écran 2560 × 1600 px (1280 × 800 points). Versions : Rust 1.100.1, Tauri 2.13,
 `xcap` 0.9.11. Windows n'a pas été essayé.

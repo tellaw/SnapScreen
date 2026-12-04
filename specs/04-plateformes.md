@@ -10,6 +10,18 @@ SnapScreen cible **macOS et Windows**. Les points marqués « à valider » doiv
 | macOS | 14 Sonoma | Apple Silicon et Intel (binaire universel) | DMG signé et notarisé |
 | Windows | 10 (22H2), 11 | x64, puis ARM64 | Installeur NSIS, version portable en P1 |
 
+## État actuel
+
+macOS : `.dmg` universel publié par GitHub, **signé « ad hoc », non notarisé**
+(blocage au premier lancement ; autorisations probablement à réaccorder à chaque
+version). Windows : non compilé, non essayé.
+
+Écarts et constats sur macOS :
+
+- L'application n'apparaît **jamais** dans le Dock ni `⌘Tab`, même avec un éditeur ouvert : c'est ce qui permet d'ouvrir ses fenêtres sur l'espace courant, y compris au-dessus d'une application en plein écran. Une fenêtre passée derrière se rappelle par la barre des menus.
+- La permission **Accessibilité** est demandée à la première capture avec défilement.
+- Capture par `xcap` / CoreGraphics et non ScreenCaptureKit (voir 03).
+
 ## Techniques par fonction
 
 | Fonction | macOS | Windows |
@@ -29,7 +41,7 @@ FFmpeg ni de moteur d'OCR.
 - Permission **Enregistrement de l'écran** obligatoire ; le système peut redemander une confirmation. L'assistant de premier lancement la guide et vérifie l'état.
 - Permission **Accessibilité** seulement si le défilement automatique (CAP-11) est activé.
 - Permission **Microphone** seulement pour la vidéo avec voix.
-- Application de barre des menus : pas d'icône dans le Dock quand aucun éditeur n'est ouvert.
+- Application de barre des menus, sans icône dans le Dock.
 - L'overlay doit couvrir la barre des menus, le Dock et les applications en plein écran, sur tous les Spaces (à valider).
 - Un identifiant de signature stable est nécessaire dès le développement, sinon les permissions sont à réaccorder après les reconstructions.
 - Distribution hors Mac App Store ; signature et notarisation requièrent un compte Apple Developer payant.

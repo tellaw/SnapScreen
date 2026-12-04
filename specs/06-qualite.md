@@ -18,6 +18,18 @@ Les budgets de mémoire et de latence se contredisent : un overlay préchauffé 
 rapide mais occupe un webview. La phase 0 mesure les deux et tranche. Si la
 latence reste hors budget, l'alternative est un overlay natif.
 
+### Observé (macOS, Apple M2, un écran 2560 × 1600)
+
+| Mesure | Observation | Réserve |
+|---|---|---|
+| `.dmg` universel 0.1.3 | 8,4 Mo | Dans le budget |
+| Raccourci → overlay | Environ 180 à 200 ms | Essais isolés en version de développement |
+| Pas de défilement | Environ 1,5 s | Version de développement ; compilée non mesurée |
+| Mémoire au repos | Voir 08 | Mesurée avant l'éditeur et la bibliothèque |
+
+Processeur au repos, démarrage à froid, ouverture de l'éditeur et fluidité à
+100 objets : non mesurés.
+
 ## Sécurité et vie privée
 
 | ID | Exigence |
@@ -29,6 +41,9 @@ latence reste hors budget, l'alternative est un overlay natif.
 | SEC-05 | Mises à jour signées, signature vérifiée avant installation |
 | SEC-06 | Dépendances auditées en intégration continue (`cargo-audit`, `cargo-deny`, `npm audit`) |
 | SEC-07 | Projets et images importés traités comme non fiables |
+
+État : la seule connexion réseau est la vérification de mise à jour, désactivable
+dans les Réglages (SEC-01) ; SEC-05 en place ; audit des dépendances (SEC-06) absent.
 
 ## Accessibilité
 

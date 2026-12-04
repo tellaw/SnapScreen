@@ -1,5 +1,25 @@
 # 05 — Données et formats
 
+## État actuel (lot L11)
+
+| Donnée | Emplacement sur macOS |
+|---|---|
+| Captures et images importées | `~/Pictures/SnapScreen/Capture-<ms>.png` |
+| Détails (type, application, nom, description, étiquettes, favori, dossier) | `~/Library/Application Support/app.snapscreen.desktop/metadata/<image>.json` |
+| Annotations | Même dossier, `documents/` |
+| Liste des dossiers (virtuels) | Même dossier, `folders.json` |
+| Réglages | `settings.json` : `delaySeconds`, `openEditor`, `copy`, `shortcuts` (touches physiques et lettre affichée), `checkUpdates`, `welcomed` |
+| Exports | `~/Téléchargements` |
+| Dernier style de chaque outil | Stockage local du webview |
+
+Types de capture : `region`, `window`, `screen`, `scroll`, `copy`, `import`.
+
+Document d'annotations en `formatVersion` 2 : `items` et `crop` ; les documents de
+version 1 sont convertis à l'ouverture (`src/editor/model/`).
+
+Le format de projet, la base SQLite, la rétention et les réglages étendus
+ci-dessous restent **à faire**.
+
 ## Emplacements
 
 | Donnée | Emplacement |

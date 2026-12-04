@@ -161,6 +161,21 @@ export function moved(item: Item, dx: number, dy: number): Item {
   return next;
 }
 
+/**
+ * Le même document après que l'image de base a été réduite à `area` : les
+ * annotations restent sur ce qu'elles désignaient.
+ */
+export function cropDocument(doc: Doc, area: Box): Doc {
+  const items = doc.items.map((item) => moved(item, -area.x, -area.y));
+  if (!doc.crop) return { ...doc, items, crop: null };
+  const x = Math.max(0, doc.crop.x - area.x);
+  const y = Math.max(0, doc.crop.y - area.y);
+  const width = Math.min(area.width, doc.crop.x + doc.crop.width - area.x) - x;
+  const height = Math.min(area.height, doc.crop.y + doc.crop.height - area.y) - y;
+  const useless = width <= 0 || height <= 0 || (width === area.width && height === area.height);
+  return { ...doc, items, crop: useless ? null : { x, y, width, height } };
+}
+
 /** Copie les objets au-dessus des autres, légèrement décalés. */
 export function pasted(items: Item[], copies: Item[], offset: number): { items: Item[]; ids: string[] } {
   const result = [...items];

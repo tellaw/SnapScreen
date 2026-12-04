@@ -9,6 +9,54 @@ connaissant déjà Rust et le web. Elles seront révisées après la phase 0.
 - Intégration continue avec des exécuteurs macOS et Windows.
 - Une machine virtuelle Windows, puis une machine x64 physique avant publication.
 
+## Lots réalisés (au 4 décembre 2026)
+
+Tous sur macOS ; Windows n'a été ni compilé ni essayé.
+
+| Lot | Contenu | Exigences |
+|---|---|---|
+| L1 — Prototype de capture | Projet Tauri 2 + Svelte, barre des menus, raccourcis globaux, sélection préchauffée, banc de mesure | CAP-01, APP-01, APP-02 |
+| L2 — Bibliothèque | Historique, vignettes, ouverture, corbeille, Finder | BIB-01, BIB-02 |
+| L3 — Éditeur | Premier éditeur, puis éditeur « B+ » (formes, bulles, flèches, texte encadré, étapes, tampons, flou, projecteur, loupe, inspecteur, annulation) ; retour à la bibliothèque | EDI-01 à 14 |
+| L4 — Modes de capture | Fenêtre et écran, barre de capture « E », délai, actions après capture | CAP-03 à 05, CAP-08 |
+| L5 — Tri et sortie rapide | Recherche, filtres, étiquettes, description, favoris, copie et export PNG/JPEG/WebP en un clic | BIB-04, OUT-01, OUT-02 |
+| L6 — Dossiers et import | Dossiers et sous-dossiers, import d'images | BIB-06, BIB-07 |
+| L7 — Intégration macOS | Application de barre des menus sans Dock, fenêtres sur l'espace courant, menus dans la bibliothèque | APP-01 |
+| L8 — Publication | Numéro de version (bouton **?**), `npm run release`, workflow GitHub, `.dmg` universel dans les Releases | — |
+| L9 — Défilement | Zone ou fenêtre, défilement automatique, raccord par bandes, aperçu flottant, pause et fin | CAP-10 (partiel), CAP-11 |
+| L10 — Mises à jour | Vérification au lancement et depuis le menu, archive signée, `latest.json` publié | APP-07 |
+| L11 — Application bien installée | Instance unique, fenêtre des réglages et d’accueil, raccourcis réglables, lancement à la session, mises à jour désactivables | APP-01 à 04, APP-07, SEC-01 |
+| Ajout — Recadrage rapide | Cadre à poignées autour de l’image dans l’éditeur | EDI-19 |
+
+Vérifications : 23 tests Rust, 28 tests TypeScript, vérification des types. Releases
+publiées : 0.1.1 à 0.1.3 ; la 0.1.3 est la première à contenir `latest.json`.
+
+### Reste pour le MVP (P0)
+
+- Capture : ajustement au pixel (CAP-02), tous les écrans (CAP-04), curseur (CAP-06), répétition (CAP-07).
+- Éditeur et sortie : redimensionnement (EDI-08), coller une image (EDI-11), qualité (OUT-02), modèle de nom (OUT-04), glisser-déposer (OUT-05), fichier projet (OUT-03).
+- Bibliothèque : rétention (BIB-03).
+- Application : anglais et thèmes (APP-05, APP-06).
+- Windows.
+
+### À valider sur la version installée
+
+- Mise à jour automatique d'une version vers la suivante.
+- Autorisations après mise à jour.
+- Lancement à l'ouverture de session, et bouton « Relancer SnapScreen » de l'accueil.
+
+## Lots à venir
+
+| Lot | Contenu | Exigences |
+|---|---|---|
+| L12 — Signature Apple | Certificat Developer ID et notarisation dans le workflow (compte Apple Developer requis) | Q4 |
+| L13 — Précision de capture | Loupe et ajustement aux flèches, tous les écrans, curseur, répétition | CAP-02, 04, 06, 07 |
+| L14 — Sortie | Glisser-déposer depuis l'éditeur, coller une image, redimensionner, qualité d'export, modèle de nom | EDI-08, 11, OUT-02, 04, 05 |
+| L15 — Données | Rétention, fichier projet `.snapscreen` | BIB-03, OUT-03 |
+| L16 — Anglais et thèmes | Traduction, thème clair, sombre ou système | APP-05, 06 |
+
+L12 à L16 terminent le MVP sur macOS. Viennent ensuite Windows, puis la 1.0.
+
 ## Phases
 
 | Phase | Durée | Contenu | Exigences | Condition de sortie |

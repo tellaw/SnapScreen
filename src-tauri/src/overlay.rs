@@ -17,7 +17,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use crate::{
     editor, launcher, library,
     metadata::{self, Kind, Metadata},
-    platform, preview, scrolling,
+    platform, preferences, preview, scrolling,
     settings::{self, Mode},
 };
 
@@ -181,6 +181,11 @@ pub fn trigger_without(app: &AppHandle, mode: Mode, window: &str) {
 }
 
 fn start(app: &AppHandle, mode: Mode, aside: Option<&str>) {
+    // Sans cette autorisation, l'image ne montrerait pas l'écran : l'accueil l'explique.
+    if !snapscreen_capture::has_permission() {
+        preferences::welcome_if_needed(app);
+        return;
+    }
     let state = app.state::<State>();
     let id = {
         let mut session = state.session.lock().unwrap();

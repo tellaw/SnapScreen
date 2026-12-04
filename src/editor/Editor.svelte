@@ -2,11 +2,12 @@
   import { invoke } from "@tauri-apps/api/core";
   import Konva from "konva";
   import { onMount, tick } from "svelte";
+  import CropFrame from "./CropFrame.svelte";
   import { fieldsOf, variantsOf, type Field } from "./fields";
   import { framed, isFrame, isWritten, unframed } from "./frames";
   import Icon from "./Icon.svelte";
   import Inspector, { type Extras } from "./Inspector.svelte";
-  import { ARROWS, BADGES, BUBBLES, SHAPES, boxBetween, emptyDoc, hasTail, hasText, isBoxed, moved, nextId, parseDoc, pasted, reordered, shifted, type ArrowKind, type BadgeKind, type Box, type BubbleKind, type Doc, type Item, type ShapeKind, type Style } from "./model/document";
+  import { ARROWS, BADGES, BUBBLES, SHAPES, boxBetween, cropDocument, emptyDoc, hasTail, hasText, isBoxed, moved, nextId, parseDoc, pasted, reordered, shifted, type ArrowKind, type BadgeKind, type Box, type BubbleKind, type Doc, type Item, type ShapeKind, type Style } from "./model/document";
   import { createdAt, exportName } from "./model/filename";
   import { bend, textArea } from "./model/geometry";
   import { History } from "./model/history";
@@ -60,8 +61,12 @@
   let notice: ReturnType<typeof setTimeout> | undefined;
   let error = $state("");
   let ready = $state(false);
+  /** Place de l'image montrée à l'écran, pour le cadre de recadrage. */
+  let placed = $state.raw<{ area: Box; at: { x: number; y: number }; zoom: number } | null>(null);
+  /** Recadrage tracé aux poignées, en attente d'être enregistré. */
+  let trim = $state.raw<Box | null>(null);
   /** Annotations illisibles : on ne les écrase pas. */
-  let readOnly = false;
+  let readOnly = $state(false);
   let saving: Promise<unknown> = Promise.resolve();
 
   /** Brouillon en cours de tracé. */
@@ -94,6 +99,7 @@
 
   function choose(t: Tool) {
     commitText();
+    if (t === "crop") trim = null;
     const refit = tool === "crop" || t === "crop";
     tool = t;
     panel = false;
@@ -224,6 +230,7 @@
 
   function step(direction: "undo" | "redo") {
     commitText();
+    trim = null;
     pending = null;
     history[direction]();
     changed();
@@ -246,6 +253,7 @@
   const duplicate = () => paste(history.present.items.filter((i) => selected.includes(i.id)));
 
   function uncrop() {
+    trim = null;
     tool = "select";
     commit(history.present.items, null);
     fit();
@@ -262,6 +270,40 @@
     selected = item.type === "pen" || item.type === "highlighter" ? [] : [item.id];
     commit([...history.present.items, item]);
     fresh = true;
+  }
+
+  /**
+   * Retire pour de bon les parties grisées : l'image est réécrite, l'original part
+   * à la corbeille et les annotations sont replacées.
+   */
+  async function applyTrim() {
+    commitText();
+    if (!trim || !ready || readOnly) return;
+    const area = trim;
+    ready = false;
+    try {
+      error = "";
+      // Aucune écriture ancienne ne doit arriver après le recadrage.
+      await saving;
+      const next = cropDocument(history.present, area);
+      await invoke("crop_capture", { area, document: JSON.stringify(next) });
+      const { image: loaded, release } = await loadImage(await invoke<ArrayBuffer>("editor_image"));
+      dispose();
+      dispose = release;
+      image = loaded;
+      history = new History(next);
+      trim = null;
+      canUndo = canRedo = false;
+      items = next.items;
+      cropped = next.crop !== null;
+      select([]);
+      fit();
+      announce("Image recadrée. L'original est dans la corbeille.");
+    } catch (e) {
+      error = String(e);
+    } finally {
+      ready = true;
+    }
   }
 
   // --- Affichage ---------------------------------------------------------
@@ -298,6 +340,7 @@
     const shown = draft ? [...committed, draft.item] : committed;
     const area = view();
     size = { width: Math.round(area.width), height: Math.round(area.height) };
+    placed = { area, at: { x: position.x + area.x * zoom, y: position.y + area.y * zoom }, zoom };
     for (const l of [layer, overlay]) {
       l.destroyChildren();
       l.position(position);
@@ -513,7 +556,7 @@
   }
 
   function down(e: Konva.KonvaEventObject<PointerEvent>) {
-    if (!image || e.evt.button !== 0) return;
+    if (!image || !ready || e.evt.button !== 0) return;
     panel = menu = palette = false;
     if (editing) {
       commitText();
@@ -707,6 +750,13 @@
     if ((e.target as HTMLElement).matches?.("input, select")) return;
     const command = e.metaKey || e.ctrlKey;
     const k = e.key.toLowerCase();
+    // Un recadrage en attente prend la main sur l'enregistrement et l'annulation.
+    if (trim && ((command && (k === "s" || k === "z")) || k === "escape")) {
+      if (k === "s") void applyTrim();
+      else trim = null;
+      e.preventDefault();
+      return;
+    }
     if (command) {
       if (k === "z") step(e.shiftKey ? "redo" : "undo");
       else if (k === "y") step("redo");
@@ -760,6 +810,9 @@
     }
   }
 
+  /** Libère l'image chargée. */
+  let dispose = () => {};
+
   onMount(() => {
     stage = new Konva.Stage({ container, width: container.clientWidth, height: container.clientHeight });
     layer = new Konva.Layer();
@@ -775,7 +828,6 @@
     });
     resize.observe(container);
 
-    let dispose = () => {};
     (async () => {
       try {
         const bytes = await invoke<ArrayBuffer>("editor_image");
@@ -905,6 +957,17 @@
         </div>
       {/if}
 
+      {#if placed && ready && !readOnly && tool !== "crop" && !editing && (trim || !selection.length)}
+        <CropFrame area={placed.area} at={placed.at} zoom={placed.zoom} box={trim} change={(box) => (trim = box)} />
+      {/if}
+      {#if trim}
+        <div class="trim" role="toolbar" aria-label="Recadrage">
+          <button class="primary" onclick={applyTrim}>Recadrer ⌘S</button>
+          <button onclick={() => (trim = null)}>Annuler</button>
+          <span>{trim.width} × {trim.height} px</span>
+        </div>
+      {/if}
+
       {#if panel}
         <ShapePanel {tool} pick={choose} />
       {/if}
@@ -924,6 +987,37 @@
 </div>
 
 <style>
+  .trim {
+    position: absolute;
+    bottom: 56px;
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border: 1px solid rgb(255 255 255 / 14%);
+    border-radius: 10px;
+    background: #2a2a2e;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 40%);
+    white-space: nowrap;
+    transform: translateX(-50%);
+  }
+  .trim button {
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 12%);
+    color: inherit;
+    font: inherit;
+  }
+  .trim button.primary {
+    background: #0a84ff;
+    color: #fff;
+    font-weight: 600;
+  }
+  .trim span {
+    opacity: 0.65;
+  }
   :global(:root) {
     color-scheme: dark;
     font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;

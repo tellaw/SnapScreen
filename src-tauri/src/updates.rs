@@ -8,12 +8,12 @@ use tauri::AppHandle;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
-use crate::platform;
+use crate::{platform, settings};
 
 /// Vérification silencieuse au lancement : rien n'est affiché sans nouveauté. Une
 /// version de développement ne se compare pas aux versions publiées.
 pub fn check_on_launch(app: &AppHandle) {
-    if cfg!(debug_assertions) {
+    if cfg!(debug_assertions) || !settings::load(app).check_updates {
         return;
     }
     let app = app.clone();

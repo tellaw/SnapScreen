@@ -326,10 +326,74 @@ pub fn reveal_capture(app: AppHandle, name: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Zone gardée par un recadrage, en pixels de l'image.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct Area {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+/// Réduit l'image à `area`. `discard` reçoit une copie de l'original à mettre de
+/// côté ; s'il échoue, l'image reste intacte.
+fn crop_file(
+    path: &Path,
+    area: Area,
+    discard: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let image = image::open(path).map_err(|e| e.to_string())?;
+    let inside = |start: u32, length: u32, limit: u32| {
+        length > 0 && start.checked_add(length).is_some_and(|end| end <= limit)
+    };
+    if !inside(area.x, area.width, image.width()) || !inside(area.y, area.height, image.height()) {
+        return Err("zone de recadrage hors de l'image".to_string());
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("nom de capture illisible")?;
+    // Un nom caché : la bibliothèque ne le montre pas pendant l'écriture.
+    let temporary = path.with_file_name(format!(".{stem}.recadrage"));
+    // Un original repris de la corbeille n'est pas écrasé.
+    let backup = (1..1000)
+        .map(|n| match n {
+            1 => path.with_file_name(format!("{stem} (original).png")),
+            n => path.with_file_name(format!("{stem} (original {n}).png")),
+        })
+        .find(|candidate| !candidate.exists())
+        .ok_or("trop d'originaux du même nom")?;
+    let result = image
+        .crop_imm(area.x, area.y, area.width, area.height)
+        .save_with_format(&temporary, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            std::fs::copy(path, &backup).map_err(|e| e.to_string())?;
+            discard(&backup).inspect_err(|_| {
+                let _ = std::fs::remove_file(&backup);
+            })?;
+            std::fs::rename(&temporary, path).map_err(|e| e.to_string())
+        });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Recadre une capture pour de bon ; l'original part à la corbeille du système.
+pub fn crop(app: &AppHandle, name: &str, area: Area) -> Result<(), String> {
+    crop_file(&path_of(app, name)?, area, trash_path)
+}
+
 /// Met la capture à la corbeille du système.
 #[tauri::command(async)]
 pub fn trash_capture(app: AppHandle, name: String) -> Result<(), String> {
-    let path = path_of(&app, &name)?;
+    trash_path(&path_of(&app, &name)?)?;
+    notify_changed(&app);
+    Ok(())
+}
+
+fn trash_path(path: &Path) -> Result<(), String> {
     #[allow(unused_mut)]
     let mut context = trash::TrashContext::default();
     // La méthode par défaut pilote le Finder et exigerait une autorisation de plus.
@@ -338,9 +402,7 @@ pub fn trash_capture(app: AppHandle, name: String) -> Result<(), String> {
         use trash::macos::{DeleteMethod, TrashContextExtMacos};
         context.set_delete_method(DeleteMethod::NsFileManager);
     }
-    context.delete(path).map_err(|e| e.to_string())?;
-    notify_changed(&app);
-    Ok(())
+    context.delete(path).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -394,6 +456,39 @@ mod tests {
             (5, 4)
         );
         assert!(decode_foreign(b"pas une image").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cropping_keeps_the_original_aside_or_changes_nothing() {
+        let dir = temporary("crop");
+        let path = dir.join("Capture-1.png");
+        let mut image = image::RgbaImage::new(10, 8);
+        image.put_pixel(3, 2, image::Rgba([255, 0, 0, 255]));
+        image.save(&path).unwrap();
+        let area = Area {
+            x: 3,
+            y: 2,
+            width: 4,
+            height: 5,
+        };
+        let outside = Area { width: 8, ..area };
+        assert!(crop_file(&path, outside, |_| Ok(())).is_err());
+        // Corbeille indisponible : rien ne bouge et rien ne traîne.
+        assert!(crop_file(&path, area, |_| Err("non".into())).is_err());
+        assert_eq!(image::image_dimensions(&path).unwrap(), (10, 8));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        let aside = dir.join("corbeille.png");
+        crop_file(&path, area, |original| {
+            std::fs::rename(original, &aside).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let cropped = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(cropped.dimensions(), (4, 5));
+        assert_eq!(cropped.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(image::image_dimensions(&aside).unwrap(), (10, 8));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
