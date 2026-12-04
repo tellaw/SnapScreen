@@ -1,3 +1,4 @@
+use crate::presence;
 use tauri::{Manager, WebviewWindow};
 
 /// Place la fenêtre de sélection au-dessus de la barre des menus, du Dock et des
@@ -85,12 +86,15 @@ pub fn window_number(_: &WebviewWindow) -> Option<u32> {
 pub fn present(window: &WebviewWindow) -> tauri::Result<()> {
     let target = window.clone();
     window.app_handle().run_on_main_thread(move || {
+        let app = target.app_handle();
+        presence::leave_dock(app);
         let result = follow_user(&target)
             .and_then(|()| target.show())
             .and_then(|()| target.set_focus());
         if let Err(e) = result {
             eprintln!("affichage de {} : {e}", target.label());
         }
+        presence::settle(app);
     })
 }
 

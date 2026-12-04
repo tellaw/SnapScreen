@@ -11,6 +11,8 @@
     block: number;
     dim: number;
     magnification: number;
+    /** Forme de la loupe. */
+    lens: "rect" | "ellipse";
     symbol: string;
   }
   interface Props {
@@ -129,6 +131,17 @@
           <input type="number" aria-label="Taille du texte" min="8" max="200" value={Math.round(style.fontSize)} onchange={(e) => setStyle({ fontSize: Math.min(200, Math.max(8, e.currentTarget.valueAsNumber || style.fontSize)) })} />
           <button class="toggle bold" class:active={style.bold} aria-pressed={style.bold} aria-label="Gras" onclick={() => setStyle({ bold: !style.bold })}>B</button>
           <button class="toggle italic" class:active={style.italic} aria-pressed={style.italic} aria-label="Italique" onclick={() => setStyle({ italic: !style.italic })}>I</button>
+        </div>
+      </section>
+    {/if}
+
+    {#if has("lens")}
+      <section class="sliders shadow">
+        <h3>Forme</h3>
+        <div class="segments">
+          {#each [["rect", "Rectangle"], ["ellipse", "Rond"]] as const as [shape, label] (shape)}
+            <button class:active={extras.lens === shape} aria-pressed={extras.lens === shape} onclick={() => setExtra({ lens: shape })}>{label}</button>
+          {/each}
         </div>
       </section>
     {/if}

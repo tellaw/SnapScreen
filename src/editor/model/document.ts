@@ -1,6 +1,7 @@
 // Modèle du document : indépendant de Svelte et de Konva.
 // Toutes les coordonnées sont en pixels de l'image de base.
 
+import type { LensShape } from "./magnifier.ts";
 import { migrate } from "./migrate.ts";
 
 export type Font = "system" | "serif" | "mono" | "rounded";
@@ -57,7 +58,8 @@ export type Item = Base &
     | { type: "stamp"; x: number; y: number; symbol: string }
     | ({ type: "blur"; block: number } & Box)
     | ({ type: "spotlight"; dim: number } & Box)
-    | ({ type: "magnifier"; magnification: number; source: Point } & Box)
+    /** Sans `lens` : loupe ronde d'une version précédente, sans zone ni trait. */
+    | ({ type: "magnifier"; magnification: number; source: Point; lens?: LensShape } & Box)
   );
 export type ItemType = Item["type"];
 export type Boxed = Extract<Item, Box>;

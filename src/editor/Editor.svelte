@@ -3,6 +3,7 @@
   import Konva from "konva";
   import { onMount, tick } from "svelte";
   import CropFrame from "./CropFrame.svelte";
+  import { lensFor, lensResized, sourceBox, sourceResized, zoomed } from "./model/magnifier";
   import { fieldsOf, variantsOf, type Field } from "./fields";
   import { framed, isFrame, isWritten, unframed } from "./frames";
   import Icon from "./Icon.svelte";
@@ -94,7 +95,7 @@
     return stored(`look.${t}`, defaultStyle(t));
   }
   function storedExtras(): Extras {
-    return stored("extras", { block: 24, dim: 0.55, magnification: 2, symbol: STAMPS[0]! });
+    return stored("extras", { block: 24, dim: 0.55, magnification: 2, lens: "rect" as const, symbol: STAMPS[0]! });
   }
 
   function choose(t: Tool) {
@@ -142,7 +143,8 @@
     revise((i) => {
       if (i.type === "blur" && change.block) return { ...i, block: change.block };
       if (i.type === "spotlight" && change.dim) return { ...i, dim: change.dim };
-      if (i.type === "magnifier" && change.magnification) return { ...i, magnification: change.magnification };
+      if (i.type === "magnifier" && change.magnification) return { ...i, ...zoomed(i, change.magnification) };
+      if (i.type === "magnifier" && change.lens) return { ...i, lens: change.lens };
       if (i.type === "stamp" && change.symbol) return { ...i, symbol: change.symbol };
       return i;
     }, live);
@@ -192,7 +194,7 @@
     if (!first) extras = defaults;
     else if (first.type === "blur") extras = { ...defaults, block: first.block };
     else if (first.type === "spotlight") extras = { ...defaults, dim: first.dim };
-    else if (first.type === "magnifier") extras = { ...defaults, magnification: first.magnification };
+    else if (first.type === "magnifier") extras = { ...defaults, magnification: Math.round(first.magnification * 100) / 100, lens: first.lens ?? "ellipse" };
     else if (first.type === "stamp") extras = { ...defaults, symbol: first.symbol };
   }
 
@@ -436,9 +438,11 @@
     const ids = selected.includes(id) ? selected : [id];
     selected = ids;
     dropping = true;
+    // Seule, la loupe se détache de sa zone, qui reste sur ce qu'elle désigne.
+    const alone = ids.length === 1 && item.type === "magnifier" && item.lens !== undefined;
     queueMicrotask(() => {
       dropping = false;
-      commit(history.present.items.map((i) => (ids.includes(i.id) ? moved(i, dx, dy) : i)));
+      commit(history.present.items.map((i) => (!ids.includes(i.id) ? i : alone && "source" in i ? { ...i, x: i.x + dx, y: i.y + dy } : moved(i, dx, dy))));
     });
   }
 
@@ -471,7 +475,9 @@
       resizeEnabled: group.every((i) => !["arrow", "step", "badge"].includes(i.type)),
       // Un flou ou une loupe restent droits : ils découpent des pixels de l'image.
       rotateEnabled: group.every((i) => ["shape", "text", "stamp", "pen", "highlighter"].includes(i.type)),
-      keepRatio: group.some((i) => i.type === "text" || i.type === "stamp"),
+      keepRatio: group.some((i) => i.type === "text" || i.type === "stamp" || i.type === "magnifier"),
+      // La loupe garde ses proportions : elle se tire par les coins.
+      ...(only?.type === "magnifier" ? { enabledAnchors: ["top-left", "top-right", "bottom-left", "bottom-right"] } : {}),
       flipEnabled: false,
       ignoreStroke: true,
       borderStroke: "#3d8fe6",
@@ -495,6 +501,11 @@
     }
     if (only?.type === "magnifier") {
       handle(only.source[0], only.source[1], (x, y) => ({ ...only, source: [x, y] }));
+      if (only.lens) {
+        // Le coin de la zone d'origine : sa taille, autour de son centre.
+        const area = sourceBox(only);
+        handle(area.x + area.width, area.y + area.height, (x, y) => ({ ...only, ...sourceResized(only, Math.abs(x - only.source[0]) * 2, Math.abs(y - only.source[1]) * 2) }));
+      }
     }
   }
 
@@ -515,6 +526,7 @@
     }
     const at = { x: node.x(), y: node.y(), rotation };
     // La pointe d'une bulle et la cible d'une loupe restent en place.
+    if (item.type === "magnifier") return { ...item, ...lensResized(item, { x: at.x, y: at.y, width: item.width * sx, height: item.height * sy }) };
     if (isBoxed(item)) return { ...item, ...at, width: item.width * sx, height: item.height * sy };
     if (item.type === "text" || item.type === "stamp") {
       return { ...item, ...at, style: { ...item.style, fontSize: Math.max(8, Math.round(item.style.fontSize * sy)) } };
@@ -603,7 +615,7 @@
     if (among(ARROWS, tool)) return { ...base, type: "arrow", shape: tool as ArrowKind, points: [x, y, x, y], control: null };
     if (tool === "pen" || tool === "highlighter") return { ...base, type: tool, points: [x, y, x, y] };
     if (tool === "spotlight") return { ...base, ...box, type: "spotlight", dim: extras.dim };
-    if (tool === "magnifier") return { ...base, ...box, type: "magnifier", magnification: extras.magnification, source: [x, y] };
+    if (tool === "magnifier") return { ...base, ...box, type: "magnifier", lens: extras.lens, magnification: extras.magnification, source: [x, y] };
     return { ...base, ...box, type: "blur", block: extras.block };
   }
 
@@ -627,10 +639,8 @@
         item.x = x - item.width / 2;
         item.y = y - item.height / 2;
       } else if (item.type === "magnifier") {
-        // On tire de la zone grossie vers la loupe.
-        item.width = item.height = Math.max(160, Math.min(image!.naturalWidth, image!.naturalHeight) / 4);
-        item.x = x - item.width / 2;
-        item.y = y - item.height / 2;
+        // On entoure la zone ; sa copie agrandie se pose à côté.
+        Object.assign(item, lensFor(boxBetween(draft.x, draft.y, x, y, e.shiftKey), extras.magnification, view()));
       } else if (isBoxed(item)) Object.assign(item, boxBetween(draft.x, draft.y, x, y, e.shiftKey));
     }
     render();

@@ -2,7 +2,7 @@
 import { ARROWS, BADGES, BUBBLES, SHAPES } from "./model/document";
 import type { Tool } from "./tools";
 
-export type Field = "fill" | "stroke" | "textColor" | "font" | "strokeWidth" | "radius" | "shadow" | "size" | "block" | "dim" | "magnification" | "symbol";
+export type Field = "fill" | "stroke" | "textColor" | "font" | "strokeWidth" | "radius" | "shadow" | "size" | "block" | "dim" | "magnification" | "lens" | "symbol";
 
 const among = (list: readonly string[], tool: Tool) => list.includes(tool);
 
@@ -24,7 +24,7 @@ export function fieldsOf(tool: Tool): Field[] {
     case "spotlight":
       return ["dim", "radius", "stroke", "strokeWidth"];
     case "magnifier":
-      return ["magnification", "stroke", "strokeWidth", "shadow"];
+      return ["lens", "magnification", "stroke", "strokeWidth", "shadow"];
     default:
       return [];
   }

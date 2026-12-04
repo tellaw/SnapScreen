@@ -4,6 +4,7 @@
 
 - **Autorisation d'écran** accordée depuis : captures réelles vérifiées à l'usage ; l'overlay s'affiche en 180 à 200 ms environ (essais isolés). La réserve ci-dessous ne vaut que pour la série de mesures initiale.
 - **Espaces macOS** : une application présente dans le Dock voit ses nouvelles fenêtres rangées sur un autre bureau qu'un espace en plein écran. Rester « accessoire » règle le problème. La tentative de panneau non activant pour la sélection a été abandonnée.
+- **Retour dans le Dock** : sur un espace en plein écran, passer l'application en « régulière » fait basculer macOS sur un autre bureau, même fenêtre déjà affichée. Elle reste donc accessoire là, détecté par une interface privée du serveur de fenêtres (`CGSSpaceGetType`). Sur un bureau ordinaire, la bascule ne déplace rien, mais le menu du haut reste celui de l'application précédente tant que le Dock n'a pas pris puis rendu la main.
 - **Défilement** : la barre d'outils translucide de Chrome interdit de comparer des en-têtes strictement ; sur un site d'actualité, décor fixe et colonne collante imposent un raccord par bandes. Essais : page de 200 lignes entière (21 042 px) ; 20minutes.fr jusqu'à 17 714 px.
 - **Limites du défilement** : éléments fixes répétés ; arrêt si le contenu bouge seul (carrousel, publicité) ; faire défiler soi-même pendant la capture peut rompre le raccord.
 

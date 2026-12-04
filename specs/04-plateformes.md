@@ -18,7 +18,7 @@ version). Windows : non compilé, non essayé.
 
 Écarts et constats sur macOS :
 
-- L'application n'apparaît **jamais** dans le Dock ni `⌘Tab`, même avec un éditeur ouvert : c'est ce qui permet d'ouvrir ses fenêtres sur l'espace courant, y compris au-dessus d'une application en plein écran. Une fenêtre passée derrière se rappelle par la barre des menus.
+- Dock, `⌘Tab` et menu du haut tant qu'une bibliothèque, un éditeur ou les réglages sont ouverts ; « accessoire » pendant les captures et sur un espace en plein écran (voir 08).
 - La permission **Accessibilité** est demandée à la première capture avec défilement.
 - Capture par `xcap` / CoreGraphics et non ScreenCaptureKit (voir 03).
 
@@ -41,7 +41,7 @@ FFmpeg ni de moteur d'OCR.
 - Permission **Enregistrement de l'écran** obligatoire ; le système peut redemander une confirmation. L'assistant de premier lancement la guide et vérifie l'état.
 - Permission **Accessibilité** seulement si le défilement automatique (CAP-11) est activé.
 - Permission **Microphone** seulement pour la vidéo avec voix.
-- Application de barre des menus, sans icône dans le Dock.
+- Application de barre des menus ; dans le Dock seulement quand une fenêtre de travail est ouverte, hors plein écran.
 - L'overlay doit couvrir la barre des menus, le Dock et les applications en plein écran, sur tous les Spaces (à valider).
 - Un identifiant de signature stable est nécessaire dès le développement, sinon les permissions sont à réaccorder après les reconstructions.
 - Distribution hors Mac App Store ; signature et notarisation requièrent un compte Apple Developer payant.

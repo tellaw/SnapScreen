@@ -2,6 +2,7 @@
 import Konva from "konva";
 import { pixelBox, pixelate, stepNumber, hasTail, type Box, type Item, type Style } from "./model/document";
 import { arrowPath, bubblePath, shapePath, textArea } from "./model/geometry";
+import { link, sourceBox } from "./model/magnifier";
 import { family } from "./model/style";
 
 /** La vue est reconstruite à chaque mouvement : les flous déjà calculés sont gardés. */
@@ -175,20 +176,60 @@ export function nodeFor(item: Item, items: Item[], image: HTMLImageElement): Kon
     case "magnifier": {
       const group = boxed({ ...common, x: item.x, y: item.y }, item.width, item.height);
       const [a, b] = [item.width / 2, item.height / 2];
-      const lens = new Konva.Group({
-        clipFunc: (context) => context.ellipse(a, b, Math.abs(a), Math.abs(b), 0, 0, Math.PI * 2),
-      });
       const m = item.magnification;
+      const round = item.lens !== "rect";
+      const corner = Math.min(10, item.width / 4, item.height / 4);
+      const edge = { stroke: style.stroke ?? "#e5484d", strokeEnabled: style.stroke !== null && style.strokeWidth > 0, strokeWidth: style.strokeWidth };
+      const face = (extra: object) =>
+        round
+          ? new Konva.Ellipse({ x: a, y: b, radiusX: Math.abs(a), radiusY: Math.abs(b), ...extra })
+          : new Konva.Rect({ width: item.width, height: item.height, cornerRadius: corner, ...extra });
+      const lens = new Konva.Group({
+        clipFunc: (context) => {
+          if (round) context.ellipse(a, b, Math.abs(a), Math.abs(b), 0, 0, Math.PI * 2);
+          else context.roundRect(0, 0, item.width, item.height, corner);
+        },
+      });
       lens.add(
         new Konva.Rect({ width: item.width, height: item.height, fill: "#808080" }),
         new Konva.Image({ image, x: a - item.source[0] * m, y: b - item.source[1] * m, scaleX: m, scaleY: m }),
       );
-      group.add(
-        // Sous la lentille : porte l'ombre.
-        new Konva.Ellipse({ x: a, y: b, radiusX: a, radiusY: b, fill: "#808080", ...shadowOf(style) }),
-        lens,
-        new Konva.Ellipse({ x: a, y: b, radiusX: a, radiusY: b, stroke: style.stroke ?? "#fff", strokeEnabled: style.stroke !== null && style.strokeWidth > 0, strokeWidth: style.strokeWidth }),
-      );
+      // Ce qui est flouté le reste une fois grossi : la loupe ne révèle rien.
+      for (const other of items) {
+        const hidden = other.type === "blur" ? pixelBox(other, image.naturalWidth, image.naturalHeight) : null;
+        if (!hidden || other.type !== "blur") continue;
+        lens.add(
+          new Konva.Image({
+            image: patchFor(image, hidden, other.block),
+            x: a + (hidden.x - item.source[0]) * m,
+            y: b + (hidden.y - item.source[1]) * m,
+            width: hidden.width * m,
+            height: hidden.height * m,
+            imageSmoothingEnabled: false,
+          }),
+        );
+      }
+      // La zone d'origine et le trait : fixes sur l'image quand la loupe se déplace.
+      const callout = new Konva.Group({ listening: false });
+      const draw = () => {
+        if (!item.lens) return;
+        const area = sourceBox(item);
+        const at = { x: group.x(), y: group.y(), width: item.width, height: item.height };
+        const within = { x: area.x - at.x, y: area.y - at.y, width: area.width, height: area.height };
+        callout.destroyChildren();
+        const joined = link(area, at, item.lens);
+        if (joined) callout.add(new Konva.Line({ points: joined.map((v, i) => v - (i % 2 ? at.y : at.x)), ...edge }));
+        callout.add(
+          round
+            ? new Konva.Ellipse({ x: within.x + within.width / 2, y: within.y + within.height / 2, radiusX: within.width / 2, radiusY: within.height / 2, ...edge })
+            : new Konva.Rect({ ...within, cornerRadius: corner / m, ...edge }),
+        );
+      };
+      group.add(callout);
+      // Sous la lentille : porte l'ombre.
+      group.add(face({ fill: "#808080", ...shadowOf(style) }), lens, face(edge));
+      group.on("dragmove", draw);
+      draw();
       return group;
     }
   }

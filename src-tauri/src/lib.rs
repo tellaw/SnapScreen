@@ -4,10 +4,12 @@ mod export;
 mod folders;
 mod launcher;
 mod library;
+mod menu;
 mod metadata;
 mod overlay;
 mod platform;
 mod preferences;
+mod presence;
 mod preview;
 mod scrolling;
 mod settings;
@@ -15,7 +17,7 @@ mod shortcuts;
 mod updates;
 
 use tauri::{
-    Manager, RunEvent,
+    Manager, RunEvent, WindowEvent,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
@@ -159,6 +161,7 @@ pub fn run() {
                 })
                 .build(app)?;
 
+            captures.extend(menu::install(app.handle())?);
             shortcuts::attach_menu(app.handle(), captures);
             shortcuts::apply(app.handle());
             if app.state::<overlay::State>().prewarm {
@@ -179,7 +182,11 @@ pub fn run() {
         RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
-        // Relance de l'application déjà ouverte (Finder, Spotlight).
+        RunEvent::WindowEvent {
+            event: WindowEvent::Destroyed,
+            ..
+        } => presence::settle(app),
+        // Clic sur l'icône du Dock, ou relance de l'application déjà ouverte.
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             if let Err(e) = library::show(app) {

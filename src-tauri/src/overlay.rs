@@ -17,7 +17,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use crate::{
     editor, launcher, library,
     metadata::{self, Kind, Metadata},
-    platform, preferences, preview, scrolling,
+    platform, preferences, presence, preview, scrolling,
     settings::{self, Mode},
 };
 
@@ -199,6 +199,8 @@ fn start(app: &AppHandle, mode: Mode, aside: Option<&str>) {
             }
             return;
         }
+        // La sélection doit pouvoir couvrir une application en plein écran.
+        presence::leave_dock(app);
         let mut counter = state.counter.lock().unwrap();
         *counter += 1;
         *session = Some(Session {
@@ -481,12 +483,17 @@ pub fn overlay_painted(
 }
 
 /// Termine la capture : ferme la sélection et libère les images.
+pub fn is_capturing(app: &AppHandle) -> bool {
+    app.state::<State>().session.lock().unwrap().is_some()
+}
+
 pub fn close(app: &AppHandle) {
     app.state::<State>().session.lock().unwrap().take();
     launcher::hide_countdown(app);
     preview::hide(app);
     hide_overlays(app);
     restore(app);
+    presence::settle(app);
 }
 
 fn hide_overlays(app: &AppHandle) {

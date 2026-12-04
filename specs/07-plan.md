@@ -27,8 +27,10 @@ Tous sur macOS ; Windows n'a été ni compilé ni essayé.
 | L10 — Mises à jour | Vérification au lancement et depuis le menu, archive signée, `latest.json` publié | APP-07 |
 | L11 — Application bien installée | Instance unique, fenêtre des réglages et d’accueil, raccourcis réglables, lancement à la session, mises à jour désactivables | APP-01 à 04, APP-07, SEC-01 |
 | Ajout — Recadrage rapide | Cadre à poignées autour de l’image dans l’éditeur | EDI-19 |
+| Ajout — Dock et menu | Icône du Dock et menu du haut avec les fenêtres de travail | APP-01 |
+| Ajout — Loupe revue | Zone entourée puis agrandie à côté, reliée ; rectangle ou ronde | EDI-14 |
 
-Vérifications : 23 tests Rust, 28 tests TypeScript, vérification des types. Releases
+Vérifications : 24 tests Rust, 32 tests TypeScript, vérification des types. Releases
 publiées : 0.1.1 à 0.1.3 ; la 0.1.3 est la première à contenir `latest.json`.
 
 ### Reste pour le MVP (P0)

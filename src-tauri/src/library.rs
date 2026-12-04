@@ -21,7 +21,7 @@ use crate::{
     settings::Mode,
 };
 
-const LABEL: &str = "library";
+pub const LABEL: &str = "library";
 const THUMBNAIL_WIDTH: u32 = 480;
 const THUMBNAIL_HEIGHT: u32 = 320;
 

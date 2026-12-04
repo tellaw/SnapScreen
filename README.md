@@ -23,10 +23,11 @@ lancer SnapScreen à l'ouverture de session et de couper la recherche de mises �
 jour. L'application installée n'a qu'une instance : la relancer ouvre la
 bibliothèque.
 
-L'application vit dans la barre des menus, sans icône dans le Dock : c'est ce qui
-permet à la bibliothèque et aux éditeurs de s'ouvrir sur l'espace qu'on regarde,
-même celui d'une application en plein écran. Une fenêtre passée derrière une autre
-se rappelle par le menu « Bibliothèque… ». `Ctrl+Maj+1` capture une zone,
+L'application vit dans la barre des menus. Tant qu'une bibliothèque, un éditeur ou
+les réglages sont ouverts, elle apparaît aussi dans le **Dock**, dans `⌘Tab` et en
+haut de l'écran (menus SnapScreen, Fichier, Édition, Fenêtre). Exception : sur
+l'espace d'une application **en plein écran**, elle reste hors du Dock, faute de
+quoi macOS ferait changer d'espace. `Ctrl+Maj+1` capture une zone,
 `Ctrl+Maj+2` une fenêtre (surlignée au survol) : une barre apparaît en haut de
 l'écran de sélection pour changer de mode, régler le retardateur (3, 5 ou 10 s)
 et les actions après capture (éditeur, copie). Les réglages valent pour la
@@ -52,6 +53,10 @@ dans le dossier, mettre à la corbeille. On peut y nommer une capture, la décri
 l'étiqueter (« Détails… »), la mettre en favori, chercher (`⌘F`) par nom, description,
 étiquette, application, type ou date, et filtrer. Le
 type et l'application ne sont connus que pour les captures récentes.
+L'outil **Loupe** (`Z`) met un détail en avant : on entoure la partie voulue, sa
+copie agrandie se pose à côté, reliée par un trait. La copie se déplace et se
+redimensionne (le grossissement suit) ; les deux points sur la zone la déplacent
+et changent sa taille.
 Dans l'éditeur, un **cadre bleu à poignées** entoure l'image : en tirant une
 poignée, la partie retirée est grisée ; **Recadrer** ou `⌘S` l'enlève pour de bon,
 `Échap` annule. L'original part à la corbeille et les annotations suivent.
@@ -105,5 +110,6 @@ en points, puis sortie ; `SNAPSCREEN_SCROLLOUT=<fichier.png>` pour garder l'imag
   `TAURI_SIGNING_PRIVATE_KEY` ; la clé publique est dans `tauri.conf.json`. Les
   fichiers des Releases doivent être publics.
 - L'application est signée « ad hoc », sans compte Apple Developer : au premier
-  lancement d'un `.dmg` téléchargé, macOS la bloque. Clic droit › **Ouvrir**, ou
-  **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**.
+  lancement d'un `.dmg` téléchargé, macOS la bloque. Tenter de l'ouvrir, puis
+  **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**. Ou, dans
+  le Terminal : `xattr -dr com.apple.quarantine /Applications/SnapScreen.app`.

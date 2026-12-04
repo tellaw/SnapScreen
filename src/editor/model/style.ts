@@ -79,7 +79,7 @@ export function defaultStyle(tool: string): Style {
       case "spotlight":
         return { stroke: null, radius: 16, shadow: null };
       case "magnifier":
-        return { stroke: "#ffffff", strokeWidth: 6 };
+        return { stroke: "#e5484d", strokeWidth: 4 };
       case "blur":
         return { shadow: null };
       default:

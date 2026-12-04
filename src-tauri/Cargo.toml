@@ -32,6 +32,7 @@ tauri-plugin-autostart = "2.7.0"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
 
 # Sans optimisation, décoder les PNG des vignettes est très lent en développement.
 [profile.dev.package."*"]

@@ -43,7 +43,7 @@ capturés comme toute fenêtre.
 | EDI-11 | P0 | Ordre, duplication, copier-coller d'objets | Y compris coller une image externe comme objet | 🟡 | Ordre, duplication, copier-coller d’objets ; pas de collage d’image externe |
 | EDI-12 | P0 | Styles mémorisés | Chaque outil retrouve son dernier style | ✅ |  |
 | EDI-13 | P1 | Bulles, tampons | Tampons fournis + import PNG/SVG | 🟡 | Bulles et tampons (émojis) ; pas d’import PNG/SVG |
-| EDI-14 | P1 | Loupe et projecteur | Agrandir une partie ; assombrir le reste | ✅ |  |
+| EDI-14 | P1 | Loupe et projecteur | Agrandir une partie ; assombrir le reste | ✅ | Loupe : on entoure une zone, sa copie agrandie se pose à côté, reliée par un trait ; rectangle ou ronde ; ce qui est flouté reste flou une fois grossi |
 | EDI-15 | P1 | Effets d'image | Bordure, ombre, coins arrondis, bord déchiré, filigrane | 🟡 | Ombres sur les objets seulement ; ni bordure, ni bord déchiré, ni filigrane |
 | EDI-16 | P1 | Styles favoris | Enregistrer, nommer, appliquer en un clic | ⬜ |  |
 | EDI-17 | P1 | Découpe de bande | Supprimer une bande horizontale ou verticale et recoller | ⬜ |  |
