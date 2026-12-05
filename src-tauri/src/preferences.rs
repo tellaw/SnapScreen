@@ -34,7 +34,7 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
             let window =
                 WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("preferences.html".into()))
                     .title("SnapScreen — réglages")
-                    .inner_size(620.0, 730.0)
+                    .inner_size(620.0, 780.0)
                     .min_inner_size(520.0, 420.0)
                     .visible(false)
                     .build()?;

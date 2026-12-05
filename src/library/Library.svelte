@@ -106,6 +106,7 @@
     { mode: "window", label: "Fenêtre", title: "Capturer une fenêtre" },
     { mode: "screen", label: "Écran", title: "Capturer l'écran" },
     { mode: "scroll", label: "Défilement", title: "Capture avec défilement" },
+    { mode: "repeat", label: "Répéter la dernière", title: "Répéter la dernière capture" },
   ] as const;
   let shortcuts = $state<Shortcuts | null>(null);
   let menu = $state<"capture" | "more" | "about" | null>(null);

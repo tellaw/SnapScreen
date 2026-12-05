@@ -9,11 +9,12 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut}
 
 use crate::settings::{self, Mode};
 
-pub const ACTIONS: [(Mode, &str); 4] = [
+pub const ACTIONS: [(Mode, &str); 5] = [
     (Mode::Region, "Capturer une zone"),
     (Mode::Window, "Capturer une fenêtre"),
     (Mode::Screen, "Capturer l'écran"),
     (Mode::Scroll, "Capturer avec défilement"),
+    (Mode::Repeat, "Répéter la dernière capture"),
 ];
 
 /// `keys` désigne des touches physiques (« Ctrl+Shift+KeyQ ») ; `key` est ce que
@@ -80,6 +81,7 @@ pub struct Shortcuts {
     pub window: Binding,
     pub screen: Binding,
     pub scroll: Binding,
+    pub repeat: Binding,
 }
 
 impl Default for Shortcuts {
@@ -89,6 +91,7 @@ impl Default for Shortcuts {
             window: Binding::digit(2),
             screen: Binding::digit(3),
             scroll: Binding::digit(4),
+            repeat: Binding::digit(5),
         }
     }
 }
@@ -100,6 +103,7 @@ impl Shortcuts {
             Mode::Window => &self.window,
             Mode::Screen => &self.screen,
             Mode::Scroll => &self.scroll,
+            Mode::Repeat => &self.repeat,
         }
     }
 
@@ -109,6 +113,7 @@ impl Shortcuts {
             Mode::Window => &mut self.window,
             Mode::Screen => &mut self.screen,
             Mode::Scroll => &mut self.scroll,
+            Mode::Repeat => &mut self.repeat,
         } = binding;
     }
 

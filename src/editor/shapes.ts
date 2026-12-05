@@ -25,6 +25,21 @@ function patchFor(image: HTMLImageElement, box: Box, block: number): HTMLCanvasE
   return patch;
 }
 
+/** Images collées, décodées d'avance : les nœuds se construisent sans attendre. */
+const pictures = new Map<string, HTMLImageElement>();
+
+export async function loadPictures(items: Item[]): Promise<void> {
+  await Promise.all(
+    items.map(async (item) => {
+      if (item.type !== "image" || pictures.has(item.src)) return;
+      const picture = new Image();
+      picture.src = item.src;
+      await picture.decode();
+      pictures.set(item.src, picture);
+    }),
+  );
+}
+
 const shadowOf = ({ shadow }: Style) =>
   shadow ? { shadowColor: "#000", shadowOpacity: shadow.opacity, shadowBlur: shadow.blur, shadowOffsetX: 0, shadowOffsetY: shadow.distance } : {};
 
@@ -159,6 +174,23 @@ export function nodeFor(item: Item, items: Item[], image: HTMLImageElement): Kon
       return badge({ ...common, x: item.x, y: item.y }, style, SYMBOLS[item.shape]);
     case "stamp":
       return new Konva.Text({ ...common, x: item.x, y: item.y, text: item.symbol, fontSize: style.fontSize, offsetX: style.fontSize / 2, offsetY: style.fontSize / 2, ...shadowOf(style) });
+    case "image": {
+      const picture = pictures.get(item.src);
+      if (!picture) return new Konva.Rect({ ...common, x: item.x, y: item.y, width: item.width, height: item.height, fill: "#808080" });
+      return new Konva.Image({
+        ...common,
+        x: item.x,
+        y: item.y,
+        width: item.width,
+        height: item.height,
+        image: picture,
+        stroke: style.stroke ?? undefined,
+        strokeEnabled: style.stroke !== null && style.strokeWidth > 0,
+        strokeWidth: style.strokeWidth,
+        shadowForStrokeEnabled: false,
+        ...shadowOf(style),
+      });
+    }
     case "blur": {
       const box = pixelBox(item, image.naturalWidth, image.naturalHeight);
       const node: Konva.Shape = box

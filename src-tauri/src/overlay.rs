@@ -2,6 +2,7 @@
 //! écran) avec la barre de réglages, retardateur puis enregistrement.
 
 use std::{
+    path::PathBuf,
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -19,6 +20,7 @@ use crate::{
     metadata::{self, Kind, Metadata},
     platform, preferences, presence, preview, scrolling,
     settings::{self, Mode},
+    watermark,
 };
 
 pub struct State {
@@ -77,7 +79,7 @@ pub struct FrameInfo {
 }
 
 /// Fenêtre située en pixels dans l'image d'un écran.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Target {
     id: u32,
     app: String,
@@ -109,7 +111,7 @@ fn targets(windows: &[Window], monitor: &Monitor, scale: f64) -> Vec<Target> {
         .collect()
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct PixelRect {
     x: u32,
     y: u32,
@@ -167,9 +169,9 @@ pub fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-/// Démarre une capture. La zone et la fenêtre présentent aussitôt la sélection et
-/// sa barre ; le retardateur s'applique une fois le choix fait. L'écran entier est
-/// pris sans barre, après le retardateur. Rien n'est masqué ni déplacé : on
+/// Démarre une capture. La sélection et sa barre sont aussitôt présentées, pour
+/// désigner une zone, une fenêtre ou un écran ; le retardateur s'applique une fois
+/// le choix fait. Rien n'est masqué ni déplacé : on
 /// capture ce qui est à l'écran, fenêtres de SnapScreen comprises.
 pub fn trigger(app: &AppHandle, mode: Mode) {
     start(app, mode, None);
@@ -192,10 +194,8 @@ fn start(app: &AppHandle, mode: Mode, aside: Option<&str>) {
         if session.is_some() {
             drop(session);
             // Sélection déjà ouverte : le raccourci agit comme le bouton de la barre.
-            if mode != Mode::Screen {
+            if mode != Mode::Repeat {
                 set_mode(app.clone(), mode);
-            } else if let Err(e) = app.emit("screen-requested", ()) {
-                eprintln!("écran : {e}");
             }
             return;
         }
@@ -217,8 +217,8 @@ fn start(app: &AppHandle, mode: Mode, aside: Option<&str>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let result = match mode {
-            Mode::Screen => capture_screen(&app, id, hidden),
-            Mode::Region | Mode::Window | Mode::Scroll => {
+            Mode::Repeat => repeat(&app, id, hidden),
+            Mode::Region | Mode::Window | Mode::Screen | Mode::Scroll => {
                 if hidden {
                     settle();
                 }
@@ -288,34 +288,6 @@ fn restore(app: &AppHandle) {
     {
         eprintln!("réaffichage : {e}");
     }
-}
-
-/// Capture directe de l'écran sous le pointeur.
-fn capture_screen(
-    app: &AppHandle,
-    id: u64,
-    hidden: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    // L'écran visé est celui du pointeur au déclenchement.
-    let pointer = pointer(app);
-    let delay = settings::load(app).delay_seconds;
-    if delay > 0 {
-        if !countdown(app, id, delay) {
-            return Ok(());
-        }
-    } else if hidden {
-        settle();
-    }
-    let mut frames = snapscreen_capture::capture_all()?;
-    if !is_current(app, id) {
-        return Ok(());
-    }
-    let monitors: Vec<&Monitor> = frames.iter().map(|f| &f.monitor).collect();
-    let index = monitor_at(&monitors, pointer).ok_or("aucun écran")?;
-    let frame = frames.swap_remove(index);
-    close(app);
-    deliver(app, &frame.image, origin(&Shot::Screen))?;
-    Ok(())
 }
 
 fn pointer(app: &AppHandle) -> Option<(i32, i32)> {
@@ -519,10 +491,10 @@ pub fn cancel_selection(app: AppHandle) {
     close(&app);
 }
 
-/// Passe de la zone à la fenêtre (ou l'inverse) sur la sélection ouverte.
+/// Change de mode sur la sélection ouverte.
 #[tauri::command]
 pub fn set_mode(app: AppHandle, mode: Mode) {
-    if mode == Mode::Screen {
+    if mode == Mode::Repeat {
         return;
     }
     if let Some(s) = app.state::<State>().session.lock().unwrap().as_mut() {
@@ -536,6 +508,7 @@ pub fn set_mode(app: AppHandle, mode: Mode) {
 }
 
 /// Ce que l'utilisateur a désigné dans la sélection.
+#[derive(Clone, Serialize, Deserialize)]
 enum Shot {
     Region(PixelRect),
     /// La zone ou la fenêtre (son application), qu'on fait défiler.
@@ -589,6 +562,7 @@ fn visible_part(target: &Target) -> PixelRect {
 fn complete(app: &AppHandle, session: u64, monitor: usize, shot: Shot) -> Result<(), String> {
     let state = app.state::<State>();
     let frame = frame_of(&state, session, monitor)?;
+    remember(app, frame.monitor.id, &shot);
     let delay = settings::load(app).delay_seconds;
     if let Shot::Scroll(rect, window) = &shot {
         return scroll(app, session, &frame, rect, window.clone(), delay);
@@ -629,6 +603,110 @@ fn complete(app: &AppHandle, session: u64, monitor: usize, shot: Shot) -> Result
             close(&app);
         }
     });
+    Ok(())
+}
+
+/// La dernière capture demandée : ce qui a été désigné, et sur quel écran.
+#[derive(Serialize, Deserialize)]
+struct Last {
+    monitor: u32,
+    shot: Shot,
+}
+
+fn last_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    Ok(directory.join("last-capture.json"))
+}
+
+/// Un échec n'empêche pas la capture en cours : seule sa répétition sera perdue.
+fn remember(app: &AppHandle, monitor: u32, shot: &Shot) {
+    let last = Last {
+        monitor,
+        shot: shot.clone(),
+    };
+    let result = last_path(app).and_then(|path| {
+        let parent = path
+            .parent()
+            .ok_or("dossier de configuration introuvable")?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let json = serde_json::to_string(&last).map_err(|e| e.to_string())?;
+        std::fs::write(path, json).map_err(|e| e.to_string())
+    });
+    if let Err(e) = result {
+        eprintln!("dernière capture : {e}");
+    }
+}
+
+fn recall(app: &AppHandle) -> Option<Last> {
+    let json = std::fs::read_to_string(last_path(app).ok()?).ok()?;
+    serde_json::from_str(&json).ok()
+}
+
+/// La même fenêtre, à défaut une autre de la même application.
+fn same_window<'a>(windows: &'a [Window], target: &Target) -> Option<&'a Window> {
+    windows
+        .iter()
+        .find(|w| w.id == target.id && w.app == target.app)
+        .or_else(|| windows.iter().find(|w| w.app == target.app))
+}
+
+/// Refait la dernière capture, retardateur compris. Sans capture précédente, ou si
+/// sa fenêtre ou son écran ont disparu, la sélection est proposée.
+fn repeat(app: &AppHandle, id: u64, hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let fallback = |mode| {
+        if hidden {
+            settle();
+        }
+        capture_and_present(app, id, mode)
+    };
+    let Some(Last { monitor, shot }) = recall(app) else {
+        return fallback(Mode::Region);
+    };
+    let window = match &shot {
+        Shot::Window(target) => match same_window(&snapscreen_capture::windows()?, target) {
+            Some(w) => Some(w.id),
+            None => return fallback(Mode::Window),
+        },
+        _ => None,
+    };
+    if !snapscreen_capture::monitors()?
+        .iter()
+        .any(|m| m.id == monitor)
+    {
+        return fallback(Mode::Region);
+    }
+    let delay = settings::load(app).delay_seconds;
+    // Le défilement gère lui-même son retardateur.
+    if delay > 0 && !matches!(shot, Shot::Scroll(..)) {
+        if !countdown(app, id, delay) {
+            return Ok(());
+        }
+    } else if hidden {
+        settle();
+    }
+    if let Some(window) = window {
+        let image = snapscreen_capture::capture_window(window)?;
+        if is_current(app, id) {
+            close(app);
+            deliver(app, &image, origin(&shot))?;
+        }
+        return Ok(());
+    }
+    let frames = snapscreen_capture::capture_all()?;
+    if !is_current(app, id) {
+        return Ok(());
+    }
+    let frame = frames
+        .iter()
+        .find(|f| f.monitor.id == monitor)
+        .ok_or("écran disparu")?;
+    if let Shot::Scroll(rect, window) = &shot {
+        scroll(app, id, frame, rect, window.clone(), delay)?;
+    } else {
+        let image = take(frame, &shot);
+        close(app);
+        deliver(app, &image, origin(&shot))?;
+    }
     Ok(())
 }
 
@@ -783,7 +861,32 @@ pub fn finish_window(
     complete(&app, session, monitor, shot)
 }
 
-/// L'écran entier, demandé depuis la barre.
+/// Le pointeur est-il sur cet écran ? La page le demande plutôt que d'attendre un
+/// survol : macOS ne le signale qu'à la fenêtre active, qui suit donc le pointeur.
+#[tauri::command]
+pub fn pointer_over(
+    window: WebviewWindow,
+    state: tauri::State<State>,
+    session: u64,
+    monitor: usize,
+) -> Result<bool, String> {
+    let frames: Vec<Arc<Frame>> = state
+        .session
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|s| s.id == session)
+        .map(|s| s.frames.clone())
+        .ok_or("capture expirée")?;
+    let monitors: Vec<&Monitor> = frames.iter().map(|f| &f.monitor).collect();
+    let over = monitor_at(&monitors, self::pointer(window.app_handle())) == Some(monitor);
+    if over && !window.is_focused().map_err(|e| e.to_string())? {
+        window.set_focus().map_err(|e| e.to_string())?;
+    }
+    Ok(over)
+}
+
+/// L'écran entier, désigné dans la sélection.
 #[tauri::command(async)]
 pub fn finish_screen(app: AppHandle, session: u64, monitor: usize) -> Result<(), String> {
     complete(&app, session, monitor, Shot::Screen)
@@ -815,7 +918,9 @@ fn deliver(app: &AppHandle, image: &RgbaImage, details: Metadata) -> Result<(), 
     // La capture est enregistrée : l'échec d'une action ne la fait pas échouer.
     let settings = settings::load(app);
     if settings.copy {
-        let copied = tauri::image::Image::new(image.as_raw(), image.width(), image.height());
+        let mut marked = image.clone();
+        watermark::apply(app, &mut marked);
+        let copied = tauri::image::Image::new(marked.as_raw(), marked.width(), marked.height());
         if let Err(e) = app.clipboard().write_image(&copied) {
             eprintln!("copie : {e}");
         }
@@ -865,6 +970,30 @@ mod tests {
         assert_eq!((found[0].x, found[0].y, found[0].width), (-200, 20, 400));
         assert_eq!(found[1].x, 200);
         assert!(targets(&[window(3, 0)], &monitor(1000, false), 2.0).is_empty());
+    }
+
+    #[test]
+    fn a_closed_window_is_replaced_by_one_of_its_application() {
+        let window = |id, app: &str| Window {
+            id,
+            app: app.into(),
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        let target = Target {
+            id: 2,
+            app: "App".into(),
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        let open = [window(1, "App"), window(2, "App")];
+        assert_eq!(same_window(&open, &target).map(|w| w.id), Some(2));
+        assert_eq!(same_window(&open[..1], &target).map(|w| w.id), Some(1));
+        assert!(same_window(&[window(2, "Autre")], &target).is_none());
     }
 
     #[test]

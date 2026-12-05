@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use crate::{library, overlay, preferences};
 
@@ -23,7 +23,40 @@ const SETTLE: Duration = Duration::from_millis(400);
 static REQUEST: AtomicU64 = AtomicU64::new(0);
 
 fn is_document(label: &str) -> bool {
-    label == library::LABEL || label == preferences::LABEL || label.starts_with("editor-")
+    label == library::LABEL || label == preferences::LABEL || is_editor(label)
+}
+
+fn is_editor(label: &str) -> bool {
+    label.starts_with("editor-")
+}
+
+/// Ouvrir un éditeur remplace toute autre fenêtre de travail ; revenir à la
+/// bibliothèque ferme les éditeurs.
+fn replaces(opened: &str, other: &str) -> bool {
+    if is_editor(opened) {
+        other != opened && is_document(other)
+    } else {
+        opened == library::LABEL && is_editor(other)
+    }
+}
+
+/// À appeler une fois `opened` affichée. Les éditeurs enregistrent au fil de l'eau :
+/// les fermer ne perd pas les annotations.
+pub fn close_replaced(app: &AppHandle, opened: &str) {
+    for (label, window) in app.webview_windows() {
+        if replaces(opened, &label)
+            && let Err(e) = window.close()
+        {
+            eprintln!("fermeture de {label} : {e}");
+        }
+    }
+}
+
+/// L'éditeur ouvert, s'il y en a un.
+pub fn editor(app: &AppHandle) -> Option<WebviewWindow> {
+    app.webview_windows()
+        .into_iter()
+        .find_map(|(label, window)| is_editor(&label).then_some(window))
 }
 
 fn wants_dock<'a>(mut open: impl Iterator<Item = &'a str>, capturing: bool) -> bool {
@@ -166,6 +199,18 @@ mod macos {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_library_or_editor_stays_open() {
+        assert!(replaces("editor-61", "library"));
+        assert!(replaces("editor-61", "editor-62"));
+        assert!(replaces("editor-61", "preferences"));
+        assert!(!replaces("editor-61", "editor-61"));
+        assert!(!replaces("editor-61", "overlay-0"));
+        assert!(replaces("library", "editor-61"));
+        assert!(!replaces("library", "preferences"));
+        assert!(!replaces("preferences", "editor-61"));
+    }
 
     #[test]
     fn only_document_windows_put_the_app_in_the_dock() {

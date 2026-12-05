@@ -67,6 +67,108 @@ pub fn bring_forward(app: &tauri::AppHandle) {
     let _ = app;
 }
 
+/// Fait glisser un fichier depuis la fenêtre, `preview` (PNG) suivant le pointeur.
+/// Sans effet si le bouton de la souris a déjà été relâché. Depuis le fil principal.
+#[cfg(target_os = "macos")]
+pub fn drag_file(
+    window: &WebviewWindow,
+    path: &std::path::Path,
+    preview: &[u8],
+) -> Result<(), String> {
+    use objc2::{
+        MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
+        runtime::ProtocolObject,
+    };
+    use objc2_app_kit::{
+        NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession, NSDraggingSource,
+        NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSView,
+    };
+    use objc2_foundation::{
+        NSArray, NSData, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
+    };
+
+    define_class!(
+        // SAFETY : NSObject n'impose rien à ses sous-classes, et celle-ci n'a pas de `Drop`.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "SnapScreenDragSource"]
+        struct Source;
+
+        unsafe impl NSObjectProtocol for Source {}
+
+        unsafe impl NSDraggingSource for Source {
+            #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+            fn operations(&self, _: &NSDraggingSession, _: NSDraggingContext) -> NSDragOperation {
+                NSDragOperation::Copy
+            }
+        }
+    );
+
+    thread_local! {
+        /// Gardée tant que le glissement peut durer.
+        static SOURCE: std::cell::RefCell<Option<Retained<Source>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    let mtm = MainThreadMarker::new().ok_or("glissement hors du fil principal")?;
+    if NSEvent::pressedMouseButtons() & 1 == 0 {
+        return Ok(());
+    }
+    // SAFETY : pointeurs fournis par Tauri pour une fenêtre vivante, sur le fil principal.
+    let view = unsafe {
+        &*window
+            .ns_view()
+            .map_err(|e| e.to_string())?
+            .cast::<NSView>()
+    };
+    let ns_window = view.window().ok_or("fenêtre introuvable")?;
+    let pointer = ns_window.mouseLocationOutsideOfEventStream();
+    // La demande arrive après coup : l'évènement de glissement est reconstitué.
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::LeftMouseDragged,
+        pointer,
+        NSEventModifierFlags::empty(),
+        0.0,
+        ns_window.windowNumber(),
+        None,
+        0,
+        1,
+        1.0,
+    )
+    .ok_or("évènement de glissement refusé")?;
+
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+    let item =
+        NSDraggingItem::initWithPasteboardWriter(mtm.alloc(), ProtocolObject::from_ref(&*url));
+    let image = NSImage::initWithData(mtm.alloc(), &NSData::with_bytes(preview))
+        .ok_or("aperçu illisible")?;
+    let size = image.size();
+    let at = view.convertPoint_fromView(pointer, None);
+    let frame = NSRect::new(
+        NSPoint::new(at.x - size.width / 2.0, at.y - size.height / 2.0),
+        NSSize::new(size.width, size.height),
+    );
+    // SAFETY : une image est un contenu de glissement admis.
+    unsafe { item.setDraggingFrame_contents(frame, Some(&image)) };
+
+    let source: Retained<Source> = {
+        let this = Source::alloc(mtm).set_ivars(());
+        // SAFETY : initialisation de NSObject.
+        unsafe { msg_send![super(this), init] }
+    };
+    view.beginDraggingSessionWithItems_event_source(
+        &NSArray::from_retained_slice(&[item]),
+        &event,
+        ProtocolObject::from_ref(&*source),
+    );
+    SOURCE.set(Some(source));
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn drag_file(_: &WebviewWindow, _: &std::path::Path, _: &[u8]) -> Result<(), String> {
+    Err("le glisser-déposer n'est disponible que sur macOS".to_string())
+}
+
 /// Numéro de la fenêtre pour le serveur de fenêtres. Depuis le fil principal.
 #[cfg(target_os = "macos")]
 pub fn window_number(window: &WebviewWindow) -> Option<u32> {
@@ -89,6 +191,7 @@ pub fn present(window: &WebviewWindow) -> tauri::Result<()> {
         let app = target.app_handle();
         presence::leave_dock(app);
         let result = follow_user(&target)
+            .and_then(|()| target.unminimize())
             .and_then(|()| target.show())
             .and_then(|()| target.set_focus());
         if let Err(e) = result {

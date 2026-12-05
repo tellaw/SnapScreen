@@ -16,7 +16,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use crate::{
     library,
     metadata::{self, Kind, Metadata},
-    platform,
+    platform, presence,
 };
 
 const PREFIX: &str = "editor-";
@@ -38,12 +38,13 @@ fn name_in(label: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// Ouvre l'éditeur d'une capture, ou le ramène au premier plan.
+/// Ouvre l'éditeur d'une capture, ou le ramène au premier plan, à la place des
+/// autres fenêtres de travail.
 pub fn open(app: &AppHandle, name: &str) -> tauri::Result<()> {
     let label = label(name);
     let window = match app.get_webview_window(&label) {
         Some(window) => window,
-        None => WebviewWindowBuilder::new(app, label, WebviewUrl::App("editor.html".into()))
+        None => WebviewWindowBuilder::new(app, &label, WebviewUrl::App("editor.html".into()))
             .title("SnapScreen — éditeur")
             .theme(Some(tauri::Theme::Dark))
             .inner_size(1280.0, 820.0)
@@ -51,7 +52,9 @@ pub fn open(app: &AppHandle, name: &str) -> tauri::Result<()> {
             .visible(false)
             .build()?,
     };
-    platform::present(&window)
+    platform::present(&window)?;
+    presence::close_replaced(app, &label);
+    Ok(())
 }
 
 fn name_of(window: &WebviewWindow) -> Result<String, String> {
@@ -135,6 +138,21 @@ pub fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .map(|i| i.to_rgba8())
         .map_err(|e| e.to_string())
+}
+
+/// Image du presse-papiers, en PNG ; vide s'il n'en contient pas.
+#[tauri::command(async)]
+pub fn clipboard_image(app: AppHandle) -> Result<Response, String> {
+    let Ok(copied) = app.clipboard().read_image() else {
+        return Ok(Response::new(Vec::new()));
+    };
+    let image = image::RgbaImage::from_raw(copied.width(), copied.height(), copied.rgba().to_vec())
+        .ok_or("image du presse-papiers illisible")?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(Response::new(out.into_inner()))
 }
 
 /// Copie l'image aplatie dans le presse-papiers.

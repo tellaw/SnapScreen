@@ -56,6 +56,8 @@ export type Item = Base &
     | { type: "step"; x: number; y: number }
     | { type: "badge"; shape: BadgeKind; x: number; y: number }
     | { type: "stamp"; x: number; y: number; symbol: string }
+    /** Image collée, portée par le document (`data:` URL). */
+    | ({ type: "image"; src: string } & Box)
     | ({ type: "blur"; block: number } & Box)
     | ({ type: "spotlight"; dim: number } & Box)
     /** Sans `lens` : loupe ronde d'une version précédente, sans zone ni trait. */

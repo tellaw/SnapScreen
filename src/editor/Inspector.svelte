@@ -1,8 +1,12 @@
 <script lang="ts">
+  import FavoriteList from "./FavoriteList.svelte";
   import { type Field, variantsOf } from "./fields";
   import Icon from "./Icon.svelte";
   import type { Item, Style } from "./model/document";
+  import type { Favorite } from "./model/favorites";
+  import type { Preset } from "./model/presets";
   import { FONTS, SHADOWS, SOFT } from "./model/style";
+  import PresetGrid from "./PresetGrid.svelte";
   import Slider from "./Slider.svelte";
   import Swatches from "./Swatches.svelte";
   import { LABELS, STAMPS, toolOf, type Tool } from "./tools";
@@ -27,6 +31,14 @@
     items: Item[];
     selected: string[];
     cropped: boolean;
+    /** Mise en forme toute prête que porte le texte. */
+    preset: string | undefined;
+    applyPreset: (preset: Preset) => void;
+    favorites: Favorite[];
+    canSave: boolean;
+    saveFavorite: (name: string) => void;
+    applyFavorite: (favorite: Favorite) => void;
+    forgetFavorite: (id: string) => void;
     setStyle: (change: Partial<Style>, live?: boolean) => void;
     setExtra: (change: Partial<Extras>, live?: boolean) => void;
     setVariant: (tool: Tool) => void;
@@ -36,7 +48,7 @@
     pickLayer: (id: string, add: boolean) => void;
     shiftLayer: (id: string, by: 1 | -1) => void;
   }
-  let { kind, frame, count, fields, style, extras, items, selected, cropped, setStyle, setExtra, setVariant, duplicate, remove, uncrop, pickLayer, shiftLayer }: Props = $props();
+  let { kind, frame, count, fields, style, extras, items, selected, cropped, preset, applyPreset, favorites, canSave, saveFavorite, applyFavorite, forgetFavorite, setStyle, setExtra, setVariant, duplicate, remove, uncrop, pickLayer, shiftLayer }: Props = $props();
 
   const COLOR_FIELDS = [
     { id: "fill", label: "Fond", nullable: true },
@@ -74,6 +86,20 @@
   </header>
 
   <div class="body">
+    {#if favorites.length || canSave}
+      <section>
+        <h3>Mes styles</h3>
+        <FavoriteList {favorites} {canSave} save={saveFavorite} pick={applyFavorite} forget={forgetFavorite} />
+      </section>
+    {/if}
+
+    {#if framing}
+      <section>
+        <h3>Mises en forme</h3>
+        <PresetGrid active={preset} pick={applyPreset} />
+      </section>
+    {/if}
+
     {#if variants.length}
       <section>
         <h3>{framing ? "Cadre autour du texte" : "Style"}</h3>

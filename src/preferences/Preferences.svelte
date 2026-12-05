@@ -19,6 +19,7 @@
     { mode: "window", label: "Capturer une fenêtre" },
     { mode: "screen", label: "Capturer l'écran" },
     { mode: "scroll", label: "Capturer avec défilement" },
+    { mode: "repeat", label: "Répéter la dernière capture" },
   ];
 
   let prefs = $state<Preferences | null>(null);
@@ -154,7 +155,7 @@
       {/each}
       <div class="row">
         <small>Échap annule la saisie, ⌫ retire le raccourci.</small>
-        <button onclick={() => { refused = null; void run("reset_shortcuts"); }}>Rétablir ⌃⇧1 à ⌃⇧4</button>
+        <button onclick={() => { refused = null; void run("reset_shortcuts"); }}>Rétablir ⌃⇧1 à ⌃⇧5</button>
       </div>
     </section>
 

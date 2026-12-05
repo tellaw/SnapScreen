@@ -2,7 +2,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import Konva from "konva";
 import type { Doc } from "./model/document";
-import { dimming, nodeFor } from "./shapes";
+import { dimming, loadPictures, nodeFor } from "./shapes";
+import { loadWatermark, watermarkNode } from "./watermark";
 
 export const FORMATS = [
   { id: "png", label: "PNG" },
@@ -19,8 +20,13 @@ export async function loadImage(bytes: ArrayBuffer): Promise<{ image: HTMLImageE
   return { image, release: () => URL.revokeObjectURL(url) };
 }
 
-/** Image annotée à la résolution d'origine, en PNG. */
-export async function flatten(image: HTMLImageElement, doc: Doc): Promise<Uint8Array> {
+/**
+ * Image annotée à la résolution d'origine, en PNG. `marked` : destinée à sortir de
+ * SnapScreen, elle reçoit le filigrane de la version gratuite.
+ */
+export async function flatten(image: HTMLImageElement, doc: Doc, marked = true): Promise<Uint8Array> {
+  await loadPictures(doc.items);
+  const watermark = marked ? await loadWatermark() : null;
   const area = doc.crop ?? { x: 0, y: 0, width: image.naturalWidth, height: image.naturalHeight };
   const target = new Konva.Stage({ container: document.createElement("div"), width: area.width, height: area.height });
   const layer = new Konva.Layer({ x: -area.x, y: -area.y });
@@ -28,6 +34,7 @@ export async function flatten(image: HTMLImageElement, doc: Doc): Promise<Uint8A
   const dim = dimming(doc.items, image);
   if (dim) layer.add(dim);
   for (const item of doc.items) layer.add(nodeFor(item, doc.items, image));
+  if (watermark) layer.add(watermarkNode(watermark, area));
   target.add(layer);
   const canvas = target.toCanvas({ pixelRatio: 1 });
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));

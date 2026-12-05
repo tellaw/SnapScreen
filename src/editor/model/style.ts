@@ -82,6 +82,8 @@ export function defaultStyle(tool: string): Style {
         return { stroke: "#e5484d", strokeWidth: 4 };
       case "blur":
         return { shadow: null };
+      case "image":
+        return { stroke: "#ffffff", strokeWidth: 0 };
       default:
         return {};
     }

@@ -1,6 +1,7 @@
 // Passage d'un texte seul à un texte encadré, et inversement.
 import { BUBBLES, type BubbleKind, type Item, type Style } from "./model/document";
 import { frameSize, textArea } from "./model/geometry";
+import { lookFor, presetOf, proportions, type Preset } from "./model/presets";
 import { measure } from "./shapes";
 
 type Written = Extract<Item, { type: "text" | "bubble" }>;
@@ -23,10 +24,12 @@ function origin(item: Written) {
  */
 export function framed(item: Written, kind: BubbleKind, look: Style, anchor = origin(item)): Extract<Item, { type: "bubble" }> {
   // Un cadre déjà posé garde ses couleurs.
-  const style: Style =
+  let style: Style =
     item.type === "bubble"
       ? item.style
       : { ...look, ...typography(item.style), textColor: look.fill === "#ffffff" && item.style.textColor !== "#ffffff" ? item.style.textColor : look.textColor };
+  // La mise en forme choisie pour les prochains textes s'ajuste à leur taille.
+  if (item.type === "text" && presetOf(look, true)) style = { ...style, ...proportions(true, style.fontSize) };
   const text = measure(style, item.text);
   const size = frameSize(kind, text.width, text.height, style.fontSize);
   const area = textArea(kind, size.width, size.height);
@@ -45,4 +48,25 @@ export function unframed(item: Written, look: Style): Item {
   // Un texte blanc sur un fond coloré disparaîtrait : il reprend la couleur du fond.
   const color = item.style.textColor === "#ffffff" && item.style.fill ? item.style.fill : item.style.textColor;
   return { id: item.id, type: "text", ...origin(item), text: item.text, style: { ...look, ...typography(item.style), textColor: color } };
+}
+
+/**
+ * Donne un autre genre et un autre style à un texte. Un cadre se resserre autour
+ * du texte ; `anchor` fixe le texte en cours de saisie.
+ */
+export function restyled(item: Written, kind: "text" | BubbleKind, style: Style, anchor?: { x: number; y: number }): Written {
+  const next = { ...item, style };
+  if (kind === "text") {
+    if (next.type === "text") return next;
+    return { id: next.id, type: "text", ...(anchor ?? origin(next)), text: next.text, style };
+  }
+  // Un cadre encore vide garde les dimensions tracées.
+  if (next.type === "bubble" && !anchor && !next.text.trim()) return { ...next, shape: kind };
+  return { ...framed(next, kind, style, anchor), style };
+}
+
+/** Applique une mise en forme toute prête : un cadre garde sa forme, un texte seul reçoit `kind`. */
+export function dressed(item: Written, preset: Preset, kind: BubbleKind, anchor?: { x: number; y: number }): Written {
+  const shape = !preset.framed ? "text" : item.type === "bubble" ? item.shape : kind;
+  return restyled(item, shape, { ...item.style, ...lookFor(preset, item.style.fontSize) }, anchor);
 }

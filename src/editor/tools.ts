@@ -15,6 +15,7 @@ export type Tool =
   | "spotlight"
   | "blur"
   | "magnifier"
+  | "image"
   | "crop";
 
 export const LABELS: Record<Tool, string> = {
@@ -54,6 +55,7 @@ export const LABELS: Record<Tool, string> = {
   highlighter: "Surligneur",
   blur: "Flouter",
   magnifier: "Loupe",
+  image: "Image",
   crop: "Recadrer",
 };
 
@@ -132,6 +134,7 @@ export const ICONS: Record<string, string> = {
   blur: `${rect(4, 4, 16, 16, 2)}M9.500 4v16M14.500 4v16M4 9.500h16M4 14.500h16`,
   magnifier: `${circle(10.5, 10.5, 6)}M15 15l5 5M8.300 10.500h4.400M10.500 8.300v4.400`,
   crop: "M7 3v14h14M3 7h14v14",
+  image: `${rect(4, 5, 16, 14, 2)}M4 17l5-5 4 4 3-3 4 4${circle(15.5, 9.5, 1.3)}`,
   undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
   redo: "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
   duplicate: `${rect(8, 8, 12, 12, 2)}M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2`,

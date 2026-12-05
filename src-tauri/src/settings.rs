@@ -19,6 +19,8 @@ pub enum Mode {
     Screen,
     /// Zone dont le contenu défile, recollée en une image haute.
     Scroll,
+    /// La dernière capture, refaite à l'identique.
+    Repeat,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

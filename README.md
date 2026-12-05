@@ -23,6 +23,10 @@ lancer SnapScreen à l'ouverture de session et de couper la recherche de mises �
 jour. L'application installée n'a qu'une instance : la relancer ouvre la
 bibliothèque.
 
+Une seule fenêtre de travail à la fois : ouvrir un éditeur (après une capture ou
+depuis la bibliothèque) ferme la bibliothèque, les réglages et l'autre éditeur ;
+revenir à la bibliothèque ferme l'éditeur. Les annotations sont déjà enregistrées.
+
 L'application vit dans la barre des menus. Tant qu'une bibliothèque, un éditeur ou
 les réglages sont ouverts, elle apparaît aussi dans le **Dock**, dans `⌘Tab` et en
 haut de l'écran (menus SnapScreen, Fichier, Édition, Fenêtre). Exception : sur
@@ -32,7 +36,8 @@ quoi macOS ferait changer d'espace. `Ctrl+Maj+1` capture une zone,
 l'écran de sélection pour changer de mode, régler le retardateur (3, 5 ou 10 s)
 et les actions après capture (éditeur, copie). Les réglages valent pour la
 capture en cours ; avec un délai, on choisit d'abord, puis l'écran est repris à
-la fin du décompte. `Ctrl+Maj+3` capture l'écran sous le pointeur, sans barre.
+la fin du décompte. `Ctrl+Maj+3` (ou **Écran** dans la barre, touche `3`) désigne
+un écran : celui que survole le pointeur devient bleu, un clic le capture.
 
 `Ctrl+Maj+4` (ou **Défilement** dans la barre, touche `4`) capture une zone qui
 défile, une page web par exemple : on clique sur la fenêtre (survolée, elle
@@ -53,6 +58,18 @@ dans le dossier, mettre à la corbeille. On peut y nommer une capture, la décri
 l'étiqueter (« Détails… »), la mettre en favori, chercher (`⌘F`) par nom, description,
 étiquette, application, type ou date, et filtrer. Le
 type et l'application ne sont connus que pour les captures récentes.
+`Ctrl+Maj+5` **répète la dernière capture** (même zone, écran, fenêtre ou
+défilement). Pendant le tracé d'une zone, une **loupe** suit le pointeur ; les
+flèches ajustent d'un pixel, de dix avec `Maj`.
+Dans l'éditeur, `⌘V` colle aussi une image venue d'ailleurs ; **Glisser** (en haut)
+dépose l'image annotée dans le Finder ou une messagerie ; **Mes styles**, à droite,
+enregistre vos réglages pour les réappliquer d'un clic.
+Les images copiées, exportées ou glissées portent un **filigrane SnapScreen** en
+bas à droite. La capture enregistrée dans la bibliothèque reste intacte. Le
+déblocage par une version payante se branchera dans `src-tauri/src/license.rs`.
+Pour le texte et les bulles, le panneau de droite propose des **mises en forme**
+toutes prêtes, avec aperçu : liseré blanc épais, en huit couleurs, encadrées ou en
+lettres seules. La police, la taille et l'italique choisis sont conservés.
 L'outil **Loupe** (`Z`) met un détail en avant : on entoure la partie voulue, sa
 copie agrandie se pose à côté, reliée par un trait. La copie se déplace et se
 redimensionne (le grossissement suit) ; les deux points sur la zone la déplacent

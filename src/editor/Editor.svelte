@@ -5,19 +5,22 @@
   import CropFrame from "./CropFrame.svelte";
   import { lensFor, lensResized, sourceBox, sourceResized, zoomed } from "./model/magnifier";
   import { fieldsOf, variantsOf, type Field } from "./fields";
-  import { framed, isFrame, isWritten, unframed } from "./frames";
+  import { dressed, framed, isFrame, isWritten, restyled, unframed } from "./frames";
   import Icon from "./Icon.svelte";
   import Inspector, { type Extras } from "./Inspector.svelte";
   import { ARROWS, BADGES, BUBBLES, SHAPES, boxBetween, cropDocument, emptyDoc, hasTail, hasText, isBoxed, moved, nextId, parseDoc, pasted, reordered, shifted, type ArrowKind, type BadgeKind, type Box, type BubbleKind, type Doc, type Item, type ShapeKind, type Style } from "./model/document";
+  import { familyOf, parseFavorites, withFavorite, type Favorite } from "./model/favorites";
   import { createdAt, exportName } from "./model/filename";
   import { bend, textArea } from "./model/geometry";
   import { History } from "./model/history";
+  import { PRESETS, lookFor, presetOf, proportions, type Preset } from "./model/presets";
   import { defaultStyle, family } from "./model/style";
   import { FORMATS, copyImage, exportImage, flatten, loadImage, type Format } from "./output";
   import ShapePanel from "./ShapePanel.svelte";
-  import { dimming, nodeFor } from "./shapes";
+  import { dimming, loadPictures, nodeFor } from "./shapes";
   import Swatches from "./Swatches.svelte";
   import { KEYS, LABELS, LIBRARY, STAMPS, toolOf, type Tool } from "./tools";
+  import { loadWatermark, watermarkNode } from "./watermark";
 
   /** Rail d'outils, par groupes. `shapes` ouvre la bibliothèque de formes. */
   const RAIL: (Tool | "shapes")[][] = [["select"], ["shapes"], ["text", "step", "stamp"], ["pen", "highlighter"], ["spotlight", "blur", "magnifier"], ["crop"]];
@@ -51,6 +54,13 @@
   let selected: string[] = [];
   let selection = $state.raw<Item[]>([]);
   let clipboard: Item[] = [];
+  /** Image du presse-papiers système quand ces objets ont été copiés. */
+  let copiedOver: Promise<string> = Promise.resolve("");
+  let pasting = false;
+  let favorites = $state.raw<Favorite[]>(parseFavorites(localStorage.getItem("favorites")));
+  let watermark: HTMLImageElement | null = null;
+  /** Fichier prêt à être glissé hors de la fenêtre. */
+  let outgoing: Promise<{ png: Uint8Array; stem: string } | null> = Promise.resolve(null);
   let canUndo = $state(false);
   let canRedo = $state(false);
   let zoom = $state(1);
@@ -80,6 +90,15 @@
     const kinds = editing ? [toolOf(editing.item)] : selection.length ? selection.map(toolOf) : [tool];
     return fieldsOf(kinds[0]!).filter((f) => kinds.every((k) => fieldsOf(k).includes(f)));
   });
+  const preset = $derived.by(() => {
+    const item = editing?.item ?? selection[0];
+    if (item) return isWritten(item) ? presetOf(style, item.type === "bubble")?.id : undefined;
+    // Outil Texte avec un cadre : les couleurs sont celles du cadre.
+    if (tool === "text" && isFrame(frame)) return presetOf({ ...style, ...styleFor(frame) }, true)?.id;
+    return presetOf(style, isFrame(tool))?.id;
+  });
+  const shownFavorites = $derived(kind === "select" ? favorites : favorites.filter((f) => familyOf(f.tool) === familyOf(kind)));
+  const canSave = $derived(selection.length <= 1 && (["fill", "stroke", "textColor"] as const).some((f) => fields.includes(f)));
   const inLibrary = $derived(LIBRARY.includes(tool));
   const primary = $derived((["fill", "stroke", "textColor"] as const).find((f) => fields.includes(f) && (f !== "fill" || style.fill !== null)) ?? null);
 
@@ -125,6 +144,10 @@
 
   function setStyle(change: Partial<Style>, live = false) {
     const targets: Tool[] = editing ? [toolOf(editing.item)] : selection.length ? selection.map(toolOf) : [tool];
+    // Le liseré d'une mise en forme suit la taille du texte.
+    const worn = PRESETS.find((p) => p.id === preset);
+    const alone = editing || selection.length === 1 || (!selection.length && !(tool === "text" && isFrame(frame)));
+    if (change.fontSize && worn && alone) change = { ...proportions(worn.framed, change.fontSize), ...change };
     style = { ...style, ...change };
     // Chaque outil retrouve son dernier style.
     if (!live) for (const t of targets) localStorage.setItem(`look.${t}`, JSON.stringify({ ...styleFor(t), ...change }));
@@ -148,6 +171,89 @@
       if (i.type === "stamp" && change.symbol) return { ...i, symbol: change.symbol };
       return i;
     }, live);
+  }
+
+  function remember(t: Tool, change: Partial<Style>) {
+    localStorage.setItem(`look.${t}`, JSON.stringify({ ...styleFor(t), ...change }));
+  }
+
+  /** Habille le texte saisi ou sélectionné, sinon les prochains. */
+  function applyPreset(chosen: Preset) {
+    const current = editing?.item ?? selection[0];
+    const written = current && isWritten(current) ? current : null;
+    const shape: BubbleKind = isFrame(frame) ? frame : "box";
+    const target: Tool = !chosen.framed ? "text" : written?.type === "bubble" ? written.shape : !written && isFrame(tool) ? tool : shape;
+    const { fontSize } = written?.style ?? styleFor(chosen.framed && tool === "text" ? "text" : target);
+    remember(target, { ...lookFor(chosen, fontSize), fontSize });
+    // La graisse d'un texte encadré vient de l'outil Texte.
+    if (chosen.framed) remember("text", { bold: chosen.look.bold });
+
+    if (editing && written) {
+      // Un texte neuf grandit avec la saisie, depuis le point cliqué.
+      const anchor = editing.anchor ?? (editing.isNew && written.type === "text" ? { x: written.x, y: written.y } : undefined);
+      const item = dressed(written, chosen, shape, anchor);
+      editing = { ...editing, item, anchor };
+      style = { ...item.style };
+      render();
+    } else if (selected.length) {
+      // Sans texte, un cadre ne se retire pas : il ne resterait rien.
+      revise((i) => (isWritten(i) && (chosen.framed || i.text.trim()) ? dressed(i, chosen, shape) : i), false);
+    } else {
+      // Les prochains textes : avec ce cadre, ou sans.
+      if (tool !== "text" && !chosen.framed) choose("text");
+      if (tool === "text") {
+        frame = chosen.framed ? shape : "text";
+        localStorage.setItem("frame", JSON.stringify(frame));
+      }
+      style = { ...styleFor(tool) };
+    }
+  }
+
+  function keep(list: Favorite[]) {
+    favorites = list;
+    localStorage.setItem("favorites", JSON.stringify(list));
+  }
+
+  /** Enregistre le style de l'objet saisi ou sélectionné, sinon celui des prochains. */
+  function saveFavorite(name: string) {
+    const current = editing?.item ?? selection[0];
+    if (current) return keep(withFavorite(favorites, name, toolOf(current), current.style));
+    if (tool === "text" && isFrame(frame)) {
+      const { font, fontSize, bold, italic } = style;
+      return keep(withFavorite(favorites, name, frame, { ...styleFor(frame), font, fontSize, bold, italic }));
+    }
+    keep(withFavorite(favorites, name, tool, style));
+  }
+
+  function applyFavorite(favorite: Favorite) {
+    const kind = favorite.tool as Tool;
+    const family = familyOf(kind);
+    const shape = isFrame(kind) ? kind : "text";
+    remember(kind, favorite.style);
+    if (editing) {
+      const written = editing.item;
+      if (!isWritten(written) || family !== "text") return;
+      const anchor = editing.anchor ?? (editing.isNew && written.type === "text" ? { x: written.x, y: written.y } : undefined);
+      const item = restyled(written, shape, { ...favorite.style }, anchor);
+      editing = { ...editing, item, anchor };
+      style = { ...item.style };
+      render();
+    } else if (selected.length) {
+      revise((i) => {
+        if (familyOf(toolOf(i)) !== family) return i;
+        const look = { ...favorite.style };
+        // Sans texte, un cadre ne se retire pas : il ne resterait rien.
+        if (isWritten(i)) return shape === "text" && !i.text.trim() ? { ...i, style: look } : restyled(i, shape, look);
+        return ("shape" in i ? { ...i, shape: kind, style: look } : { ...i, style: look }) as Item;
+      }, false);
+    } else if (family === "text" && !(isFrame(tool) && shape !== "text")) {
+      const { font, fontSize, bold, italic, textColor } = favorite.style;
+      if (shape !== "text") remember("text", { font, fontSize, bold, italic, textColor });
+      if (tool !== "text") choose("text");
+      frame = shape;
+      localStorage.setItem("frame", JSON.stringify(frame));
+      style = { ...styleFor("text") };
+    } else choose(kind);
   }
 
   /** Change le genre de la sélection (une bulle en nuage…), sinon celui de l'outil. */
@@ -253,6 +359,61 @@
   }
 
   const duplicate = () => paste(history.present.items.filter((i) => selected.includes(i.id)));
+
+  const systemImage = () => invoke<ArrayBuffer>("clipboard_image");
+
+  /** Empreinte (FNV-1a) pour savoir si le presse-papiers a changé d'image. */
+  function fingerprint(bytes: ArrayBuffer): string {
+    let hash = 0x811c9dc5;
+    for (const byte of new Uint8Array(bytes)) hash = Math.imul(hash ^ byte, 0x01000193);
+    return `${bytes.byteLength}:${hash >>> 0}`;
+  }
+
+  function copyObjects() {
+    clipboard = structuredClone(selection);
+    copiedOver = systemImage().then(fingerprint, () => "");
+  }
+
+  /** Colle ce qui a été copié en dernier : une image venue d'ailleurs, ou des objets. */
+  async function pasteAny() {
+    if (!ready || pasting) return;
+    pasting = true;
+    try {
+      const bytes = await systemImage();
+      if (bytes.byteLength && (!clipboard.length || fingerprint(bytes) !== (await copiedOver))) await pasteImage(bytes);
+      else paste(clipboard);
+      error = "";
+    } catch (e) {
+      error = `Collage impossible : ${e}`;
+    } finally {
+      pasting = false;
+    }
+  }
+
+  /** Pose l'image au milieu de ce qu'on regarde, réduite si elle dépasse. */
+  async function pasteImage(bytes: ArrayBuffer) {
+    const src = await new Promise<string>((done, failed) => {
+      const reader = new FileReader();
+      reader.onload = () => done(reader.result as string);
+      reader.onerror = () => failed(reader.error);
+      reader.readAsDataURL(new Blob([bytes], { type: "image/png" }));
+    });
+    const picture = new Image();
+    picture.src = src;
+    await picture.decode();
+    commitText();
+    if (tool === "crop") choose("select");
+    const area = view();
+    const scale = Math.min(1, (area.width * 0.8) / picture.naturalWidth, (area.height * 0.8) / picture.naturalHeight);
+    const [width, height] = [picture.naturalWidth * scale, picture.naturalHeight * scale];
+    const within = (v: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, v)));
+    const x = within((stage.width() / 2 - position.x) / zoom - width / 2, area.x, area.x + area.width - width);
+    const y = within((stage.height() / 2 - position.y) / zoom - height / 2, area.y, area.y + area.height - height);
+    const item: Item = { id: nextId(history.present.items), type: "image", src, x, y, width, height, style: { ...styleFor("image") } };
+    await loadPictures([item]);
+    tool = "select";
+    add(item);
+  }
 
   function uncrop() {
     trim = null;
@@ -364,6 +525,7 @@
       });
       content.add(node);
     }
+    if (watermark) content.add(watermarkNode(watermark, area));
     layer.add(content);
     showHandles();
     if (tool === "crop") cropShade(area);
@@ -734,10 +896,10 @@
     notice = setTimeout(() => (message = exported = ""), 5000);
   }
 
-  async function output(action: (png: Uint8Array) => Promise<void>) {
+  async function output(action: (png: Uint8Array) => Promise<void>, marked = true) {
     commitText();
     try {
-      await action(await flatten(image!, history.present));
+      await action(await flatten(image!, history.present, marked));
       error = "";
     } catch (e) {
       error = String(e);
@@ -745,7 +907,8 @@
   }
 
   const copy = () => output(async (png) => (await copyImage(png), announce("Image copiée")));
-  const keepCopy = () => output(async (png) => (await invoke("save_copy", png), announce("Copie ajoutée à la bibliothèque")));
+  // La copie reste dans la bibliothèque : le filigrane viendra à sa sortie.
+  const keepCopy = () => output(async (png) => (await invoke("save_copy", png), announce("Copie ajoutée à la bibliothèque")), false);
   const exportAs = (format: Format) =>
     output(async (png) => {
       const [name, title] = await Promise.all([invoke<string>("editor_capture"), invoke<string | null>("editor_title")]);
@@ -771,12 +934,12 @@
       if (k === "z") step(e.shiftKey ? "redo" : "undo");
       else if (k === "y") step("redo");
       else if (k === "c") {
-        if (selection.length && !fresh) clipboard = structuredClone(selection);
+        if (selection.length && !fresh) copyObjects();
         else copy();
       } else if (k === "x") {
-        clipboard = structuredClone(selection);
+        copyObjects();
         remove();
-      } else if (k === "v") paste(clipboard);
+      } else if (k === "v") void pasteAny();
       else if (k === "d") duplicate();
       else if (k === "s") exportAs("png");
       else if (k === "a") {
@@ -804,6 +967,31 @@
       commit(history.present.items.map((i) => (selected.includes(i.id) ? moved(i, dx, dy) : i)));
     } else return;
     e.preventDefault();
+  }
+
+  /** « Coller » du menu : le clavier, lui, passe par `key`. */
+  function pasteFromMenu(e: ClipboardEvent) {
+    if (editing || (e.target as HTMLElement).matches?.("input, textarea")) return;
+    e.preventDefault();
+    void pasteAny();
+  }
+
+  /** Prépare le fichier dès l'appui : le glissement doit partir sans attendre. */
+  function prepareDrag() {
+    if (!ready) return;
+    commitText();
+    outgoing = (async () => {
+      const png = await flatten(image!, history.present);
+      const [name, title] = await Promise.all([invoke<string>("editor_capture"), invoke<string | null>("editor_title")]);
+      return { png, stem: exportName(title, createdAt(name, Date.now())) };
+    })().catch((e) => ((error = String(e)), null));
+  }
+
+  async function dragOut(e: DragEvent) {
+    e.preventDefault();
+    const file = await outgoing;
+    if (!file) return;
+    invoke("drag_image", file.png, { headers: { stem: encodeURIComponent(file.stem) } }).catch((e) => (error = `Glisser-déposer impossible : ${e}`));
   }
 
   function wheel(e: WheelEvent) {
@@ -850,6 +1038,9 @@
           readOnly = true;
           error = `${e} — les modifications ne seront pas enregistrées.`;
         }
+        // Ni une image collée abîmée ni le filigrane n'empêchent d'ouvrir la capture.
+        await loadPictures(history.present.items).catch((e) => (error = `Image collée illisible : ${e}`));
+        watermark = await loadWatermark().catch(() => null);
         image = loaded;
         items = history.present.items;
         cropped = history.present.crop !== null;
@@ -869,7 +1060,7 @@
   });
 </script>
 
-<svelte:window onkeydown={key} onpointermove={move} onpointerup={up} />
+<svelte:window onkeydown={key} onpointermove={move} onpointerup={up} onpaste={pasteFromMenu} />
 
 <div class="editor">
   <header>
@@ -890,6 +1081,8 @@
     <button class="square" aria-label="Annuler" title="Annuler (⌘Z)" disabled={!canUndo} onclick={() => step("undo")}><Icon name="undo" size={19} /></button>
     <button class="square" aria-label="Rétablir" title="Rétablir (⇧⌘Z)" disabled={!canRedo} onclick={() => step("redo")}><Icon name="redo" size={19} /></button>
     <button class="text" title="Ajouter une copie annotée à la bibliothèque" disabled={!ready} onclick={keepCopy}>Dupliquer</button>
+    <!-- Un bloc, pas un bouton : WebKit ne fait pas glisser les boutons. -->
+    <div class="drag" class:off={!ready} role="button" tabindex="-1" draggable={ready} title="Glisser l'image vers le Finder, un mail ou une messagerie" onpointerdown={prepareDrag} ondragstart={dragOut}>⠿ Glisser</div>
     <div class="menu">
       <button class="secondary" aria-haspopup="menu" aria-expanded={menu} disabled={!ready} onclick={() => (menu = !menu)}>
         <Icon name="export" size={16} />Exporter<Icon name="chevron" size={14} />
@@ -991,12 +1184,27 @@
     </div>
 
     <Inspector {kind} {frame} count={selection.length} {fields} {style} {extras} {items} selected={selection.map((i) => i.id)} {cropped}
-      {setStyle} {setExtra} {setVariant} {duplicate} {remove} {uncrop} {pickLayer}
+      {preset} {applyPreset} favorites={shownFavorites} {canSave} {saveFavorite} {applyFavorite} forgetFavorite={(id) => keep(favorites.filter((f) => f.id !== id))} {setStyle} {setExtra} {setVariant} {duplicate} {remove} {uncrop} {pickLayer}
       shiftLayer={(id, by) => commit(shifted(history.present.items, id, by))} />
   </div>
 </div>
 
 <style>
+  .drag {
+    padding: 7px 12px;
+    border: 1px dashed rgb(255 255 255 / 25%);
+    border-radius: 9px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: element;
+  }
+  .drag.off {
+    opacity: 0.35;
+    cursor: default;
+  }
   .trim {
     position: absolute;
     bottom: 56px;

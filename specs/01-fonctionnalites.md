@@ -10,12 +10,12 @@ aucune exigence. Les lots sont listés dans [07-plan.md](07-plan.md).
 | ID | Prio | Exigence | Critère d'acceptation | État | Remarque |
 |---|---|---|---|---|---|
 | CAP-01 | P0 | Capture d'une zone rectangulaire | L'écran est figé, la sélection se trace à la souris, les dimensions s'affichent, `Échap` annule | ✅ | Dimensions affichées, `Échap` annule |
-| CAP-02 | P0 | Ajustement au pixel | Loupe près du curseur ; flèches = 1 px, `Maj`+flèches = 10 px | ⬜ | Ni loupe ni ajustement aux flèches |
+| CAP-02 | P0 | Ajustement au pixel | Loupe près du curseur ; flèches = 1 px, `Maj`+flèches = 10 px | ✅ | Loupe près du curseur pendant le tracé ; flèches 1 px, `Maj` 10 px |
 | CAP-03 | P0 | Capture d'une fenêtre | La fenêtre survolée est surlignée ; un clic la capture | ✅ | Surlignage au survol ; fenêtre capturée seule |
-| CAP-04 | P0 | Capture d'un écran ou de tous les écrans | Résolution physique conservée, y compris avec des échelles différentes | 🟡 | Écran sous le pointeur ; pas « tous les écrans » ; multi-écrans non essayé |
+| CAP-04 | P0 | Capture d'un écran ou de tous les écrans | Résolution physique conservée, y compris avec des échelles différentes | 🟡 | Écran surligné au survol, capturé au clic ; pas « tous les écrans » ; multi-écrans non essayé |
 | CAP-05 | P0 | Retardateur 3, 5 ou 10 s | Décompte visible, absent de l'image, annulable | ✅ | Aucun, 3, 5, 10 s choisis dans la barre |
 | CAP-06 | P0 | Option « inclure le curseur » | Activable dans les réglages | ⬜ |  |
-| CAP-07 | P0 | Répéter la dernière capture | Même mode et même zone | ⬜ | `⌃⇧4` sert au défilement |
+| CAP-07 | P0 | Répéter la dernière capture | Même mode et même zone | ✅ | `⌃⇧5` et menus ; même zone, écran, fenêtre ou défilement, gardés après redémarrage |
 | CAP-08 | P0 | Action après capture | Au choix : ouvrir l'éditeur, copier, enregistrer (cumulables) | ✅ | Éditeur et copie cumulables ; toute capture est enregistrée |
 | CAP-09 | P1 | Préréglages | Mode + délai + curseur + action + raccourci, enregistrés sous un nom | ⬜ |  |
 | CAP-10 | P1 | Capture avec défilement | Défilement manuel par l'utilisateur, assemblage vertical automatique, aperçu avant validation | 🟡 | Remplacé par le défilement automatique (CAP-11) : pas de mode manuel, aperçu pendant la capture et non validation avant |
@@ -40,12 +40,12 @@ capturés comme toute fenêtre.
 | EDI-08 | P0 | Recadrage et redimensionnement | Recadrage réversible ; redimensionnement en px ou % | 🟡 | Recadrage réversible ; pas de redimensionnement de l’image |
 | EDI-09 | P0 | Annuler / rétablir | Au moins 100 niveaux par document | ✅ | 200 niveaux |
 | EDI-10 | P0 | Zoom et panoramique | 10 % à 800 %, « ajuster à la fenêtre » | ✅ | 10 à 800 %, ajuster à la fenêtre |
-| EDI-11 | P0 | Ordre, duplication, copier-coller d'objets | Y compris coller une image externe comme objet | 🟡 | Ordre, duplication, copier-coller d’objets ; pas de collage d’image externe |
+| EDI-11 | P0 | Ordre, duplication, copier-coller d'objets | Y compris coller une image externe comme objet | ✅ | Ordre, duplication, copier-coller d’objets et d’images venues du presse-papiers |
 | EDI-12 | P0 | Styles mémorisés | Chaque outil retrouve son dernier style | ✅ |  |
 | EDI-13 | P1 | Bulles, tampons | Tampons fournis + import PNG/SVG | 🟡 | Bulles et tampons (émojis) ; pas d’import PNG/SVG |
 | EDI-14 | P1 | Loupe et projecteur | Agrandir une partie ; assombrir le reste | ✅ | Loupe : on entoure une zone, sa copie agrandie se pose à côté, reliée par un trait ; rectangle ou ronde ; ce qui est flouté reste flou une fois grossi |
 | EDI-15 | P1 | Effets d'image | Bordure, ombre, coins arrondis, bord déchiré, filigrane | 🟡 | Ombres sur les objets seulement ; ni bordure, ni bord déchiré, ni filigrane |
-| EDI-16 | P1 | Styles favoris | Enregistrer, nommer, appliquer en un clic | ⬜ |  |
+| EDI-16 | P1 | Styles favoris | Enregistrer, nommer, appliquer en un clic | ✅ | « Mes styles » dans l’inspecteur : enregistrer, nommer, appliquer, oublier |
 | EDI-17 | P1 | Découpe de bande | Supprimer une bande horizontale ou verticale et recoller | ⬜ |  |
 | EDI-18 | P2 | Combiner des images, modèles | Plusieurs captures sur un même canvas | ⬜ |  |
 | EDI-19 | P1 | Recadrage rapide par le cadre de l’image | Cadre à poignées, partie retirée grisée ; `⌘S` ou bouton ; l’original part à la corbeille | ✅ | Contrairement à EDI-08, retire réellement les pixels ; cadre masqué tant qu’un objet est sélectionné |
@@ -58,7 +58,7 @@ capturés comme toute fenêtre.
 | OUT-02 | P0 | Exporter en PNG, JPEG, WebP | Qualité réglable pour les formats avec perte | 🟡 | PNG, JPEG, WebP ; qualité non réglable (JPEG à 92) |
 | OUT-03 | P0 | Enregistrer le projet | Rouvrir restaure des objets modifiables | 🟡 | Annotations enregistrées et modifiables à la réouverture ; pas de fichier `.snapscreen` |
 | OUT-04 | P0 | Nom de fichier automatique | Modèle configurable : date, heure, compteur | 🟡 | Nom donné à la capture, sinon date et heure ; modèle non configurable ; jamais d’écrasement |
-| OUT-05 | P0 | Glisser-déposer depuis l'éditeur | Déposer l'image dans le Finder, l'Explorateur ou une messagerie | ⬜ |  |
+| OUT-05 | P0 | Glisser-déposer depuis l'éditeur | Déposer l'image dans le Finder, l'Explorateur ou une messagerie | 🟡 | Bouton « Glisser » de l’éditeur, macOS seulement |
 | OUT-06 | P1 | Export PDF | Une image par page | ⬜ |  |
 | OUT-07 | P2 | Destinations externes | Commande personnalisée lancée avec le fichier en argument | ⬜ |  |
 

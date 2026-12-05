@@ -4,6 +4,7 @@ mod export;
 mod folders;
 mod launcher;
 mod library;
+mod license;
 mod menu;
 mod metadata;
 mod overlay;
@@ -15,6 +16,7 @@ mod scrolling;
 mod settings;
 mod shortcuts;
 mod updates;
+mod watermark;
 
 use tauri::{
     Manager, RunEvent, WindowEvent,
@@ -66,6 +68,7 @@ pub fn run() {
             overlay::finish_selection,
             overlay::finish_window,
             overlay::finish_screen,
+            overlay::pointer_over,
             overlay::set_mode,
             settings::get_settings,
             settings::set_settings,
@@ -95,6 +98,8 @@ pub fn run() {
             editor::editor_title,
             export::export_image,
             export::reveal_export,
+            export::drag_image,
+            watermark::watermark_required,
             library::describe_capture,
             library::capture_thumbnail,
             library::open_capture,
@@ -103,6 +108,7 @@ pub fn run() {
             editor::load_document,
             editor::save_document,
             editor::crop_capture,
+            editor::clipboard_image,
             editor::copy_image,
             editor::save_copy,
             library::reveal_capture,
@@ -161,7 +167,10 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            captures.extend(menu::install(app.handle())?);
+            // Ailleurs que sur macOS, ce menu s'afficherait dans chaque fenêtre, sélection comprise.
+            if cfg!(target_os = "macos") {
+                captures.extend(menu::install(app.handle())?);
+            }
             shortcuts::attach_menu(app.handle(), captures);
             shortcuts::apply(app.handle());
             if app.state::<overlay::State>().prewarm {
@@ -189,8 +198,13 @@ pub fn run() {
         // Clic sur l'icône du Dock, ou relance de l'application déjà ouverte.
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
-            if let Err(e) = library::show(app) {
-                eprintln!("bibliothèque : {e}");
+            // Un éditeur ouvert revient au premier plan : la bibliothèque le fermerait.
+            let result = match presence::editor(app) {
+                Some(window) => platform::present(&window),
+                None => library::show(app),
+            };
+            if let Err(e) = result {
+                eprintln!("réouverture : {e}");
             }
         }
         _ => {}

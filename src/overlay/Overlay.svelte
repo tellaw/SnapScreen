@@ -3,30 +3,43 @@
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import { onMount } from "svelte";
   import Bar, { type Choice } from "./Bar.svelte";
-  import { rectFrom, targetAt, toImagePixels, type Point, type Rect } from "./geometry";
+  import Loupe from "./Loupe.svelte";
+  import { arrowStep, clampPoint, rectFrom, targetAt, type Point, type Rect } from "./geometry";
 
   interface FrameInfo {
     session: number;
     width: number;
     height: number;
-    mode: "region" | "window" | "scroll";
+    mode: Mode;
     bar: boolean;
     targets: Target[];
   }
+  type Mode = "region" | "window" | "screen" | "scroll";
   type Target = Rect & { id: number; app: string };
 
   const monitor = Number(new URLSearchParams(location.search).get("monitor") ?? 0);
 
-  let canvas: HTMLCanvasElement;
+  let canvas = $state<HTMLCanvasElement>(undefined!);
   let frame = $state.raw<FrameInfo | null>(null);
-  let mode = $state<"region" | "window" | "scroll">("region");
+  let mode = $state<Mode>("region");
   let bar = $state<ReturnType<typeof Bar>>();
   let dragging = $state(false);
   /** Fenêtre survolée, située en pixels CSS. */
   let hovered = $state.raw<(Target & { box: Rect }) | null>(null);
+  /** En mode écran : le pointeur est sur celui-ci. */
+  let over = $state(false);
+  /** Une zone se trace, au pixel près ; une fenêtre ou un écran se désignent. */
+  const tracing = $derived(mode === "region" || mode === "scroll");
+  /** Départ du tracé, en pixels de l'image. */
   let start: Point | null = null;
   let selection = $state<Rect | null>(null);
   let pixels = $state<Rect | null>(null);
+  /** Point visé, en pixels de l'image : le pointeur, ajusté aux flèches. */
+  let cursor = $state.raw<Point | null>(null);
+  let mouse: Point = { x: 0, y: 0 };
+  let offset: Point = { x: 0, y: 0 };
+  /** Place du pointeur au dernier ajustement : s'en écarter l'abandonne. */
+  let nudgedAt: Point | null = null;
   /** En mode défilement, un clic désigne une fenêtre et un tracé une zone. */
   const drawn = $derived(!!selection && (selection.width >= 4 || selection.height >= 4));
   const windows = $derived(mode === "window" || (mode === "scroll" && !drawn));
@@ -49,6 +62,8 @@
     dragging = false;
     selection = pixels = start = null;
     hovered = null;
+    over = false;
+    forget();
 
     // L'image est dessinée avant que la fenêtre soit affichée : pas d'ancienne capture visible.
     await invoke("overlay_drawn", { session: info.session, monitor });
@@ -67,6 +82,44 @@
     frame = null;
     selection = pixels = start = null;
     hovered = null;
+    over = false;
+    forget();
+  }
+
+  function forget() {
+    cursor = nudgedAt = null;
+    offset = { x: 0, y: 0 };
+  }
+
+  const scale = () => ({ x: frame!.width / innerWidth, y: frame!.height / innerHeight });
+
+  function locate(event: PointerEvent) {
+    if (!frame) return;
+    mouse = { x: event.clientX, y: event.clientY };
+    // Pendant le tracé l'ajustement tient, malgré un tremblement au relâchement.
+    if (!start && nudgedAt && Math.hypot(mouse.x - nudgedAt.x, mouse.y - nudgedAt.y) > 6) {
+      offset = { x: 0, y: 0 };
+      nudgedAt = null;
+    }
+    const s = scale();
+    cursor = clampPoint({ x: mouse.x * s.x + offset.x, y: mouse.y * s.y + offset.y }, frame.width, frame.height);
+  }
+
+  function nudge(by: Point) {
+    if (!frame || !cursor) return;
+    const next = clampPoint({ x: cursor.x + by.x, y: cursor.y + by.y }, frame.width, frame.height);
+    offset = { x: offset.x + next.x - cursor.x, y: offset.y + next.y - cursor.y };
+    nudgedAt = mouse;
+    cursor = next;
+    stretch();
+  }
+
+  /** Étend la sélection en cours jusqu'au point visé. */
+  function stretch() {
+    if (!start || !cursor) return;
+    const s = scale();
+    pixels = rectFrom(start, cursor);
+    selection = { x: pixels.x / s.x, y: pixels.y / s.y, width: pixels.width / s.x, height: pixels.height / s.y };
   }
 
   function point(event: PointerEvent) {
@@ -84,9 +137,8 @@
   }
 
   function update(event: PointerEvent) {
-    if (!start || !frame) return;
-    selection = rectFrom(start, { x: event.clientX, y: event.clientY });
-    pixels = toImagePixels(selection, frame.width / innerWidth, frame.height / innerHeight);
+    locate(event);
+    stretch();
   }
 
   async function finish(event: PointerEvent) {
@@ -110,12 +162,36 @@
   }
 
   function choose(choice: Choice) {
-    if (choice === "screen") void complete("finish_screen");
-    else void invoke("set_mode", { mode: choice });
+    void invoke("set_mode", { mode: choice });
   }
+
+  $effect(() => {
+    if (mode !== "screen" || !frame) return;
+    const { session } = frame;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const follow = async () => {
+      // Un échec signifie que la capture est terminée : le suivi s'arrête.
+      const found = await invoke<boolean>("pointer_over", { session, monitor }).catch(() => null);
+      if (stopped || found === null) return;
+      over = found;
+      timer = setTimeout(follow, 50);
+    };
+    void follow();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      over = false;
+    };
+  });
 
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") return void invoke("cancel_selection");
+    const by = arrowStep(e.key, e.shiftKey);
+    if (by && tracing) {
+      e.preventDefault();
+      return nudge(by);
+    }
     // Par position : sur un clavier français, les chiffres demandent Maj.
     const choice = ({ Digit1: "region", Digit2: "window", Digit3: "screen", Digit4: "scroll" } as const)[e.code as "Digit1"];
     if (choice && !e.metaKey && !e.ctrlKey) choose(choice);
@@ -129,17 +205,14 @@
       .then(() => invoke<FrameInfo | null>("overlay_ready", { monitor }))
       .then((info) => info && load(info));
     const unlistenRelease = window_.listen("frame-released", releaseFrame);
-    const unlistenMode = window_.listen<"region" | "window" | "scroll">("mode-changed", (e) => {
+    const unlistenMode = window_.listen<Mode>("mode-changed", (e) => {
       mode = e.payload;
       selection = pixels = start = null;
       hovered = null;
       dragging = false;
-    });
-    const unlistenScreen = window_.listen("screen-requested", () => {
-      if (frame?.bar) choose("screen");
+      forget();
     });
     return () => {
-      void unlistenScreen.then((stop) => stop());
       void unlisten.then((stop) => stop());
       void unlistenRelease.then((stop) => stop());
       void unlistenMode.then((stop) => stop());
@@ -153,24 +226,35 @@
 <div
   class="surface"
   onpointerdown={(e) => {
-    if (e.button !== 0 || !frame || mode === "window") return;
+    if (e.button !== 0 || !frame || !tracing) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    start = { x: e.clientX, y: e.clientY };
+    locate(e);
+    start = cursor;
     dragging = true;
-    update(e);
+    stretch();
   }}
   onpointermove={(e) => {
     if (mode === "window") return point(e);
+    if (mode === "screen") return;
     update(e);
     if (mode === "scroll") {
       if (drawn) hovered = null;
       else point(e);
     }
   }}
-  onpointerleave={() => (hovered = null)}
-  onpointerover={(e) => (e.target as Element).closest(".bar") && (hovered = null)}
+  onpointerleave={() => {
+    hovered = null;
+    if (!start) cursor = null;
+  }}
+  onpointerover={(e) => {
+    if ((e.target as Element).closest(".bar")) hovered = cursor = null;
+  }}
   onpointerup={(e) => {
     if (mode === "window") return void pick(e);
+    if (mode === "screen") {
+      if (e.button === 0) void complete("finish_screen");
+      return;
+    }
     if (mode === "scroll" && !drawn) {
       start = selection = pixels = null;
       dragging = false;
@@ -180,7 +264,15 @@
   }}
 >
   <canvas bind:this={canvas}></canvas>
-  {#if windows}
+  {#if mode === "screen"}
+    {#if over && frame}
+      <div class="screen target"></div>
+      <div class="size" style:left="8px" style:bottom="8px">Écran · {frame.width} × {frame.height}</div>
+    {:else}
+      <div class="shade"></div>
+    {/if}
+    <div class="hint">Cliquez sur l'écran à capturer · Échap pour annuler</div>
+  {:else if windows}
     {#if hovered}
       <div class="selection target" style:left="{hovered.box.x}px" style:top="{hovered.box.y}px" style:width="{hovered.box.width}px" style:height="{hovered.box.height}px"></div>
       <div class="size" style:left="{Math.max(0, hovered.box.x) + 8}px" style:top="{Math.max(0, hovered.box.y) + 8}px">
@@ -208,8 +300,11 @@
     <div class="hint">
       {mode === "scroll"
         ? `Tracez la zone qui défile · ${SCROLL_HINT}`
-        : "Tracez une zone · Échap pour annuler"}
+        : "Tracez une zone · flèches pour ajuster au pixel · Échap pour annuler"}
     </div>
+  {/if}
+  {#if tracing && frame && cursor}
+    <Loupe source={canvas} {cursor} at={{ x: (cursor.x * innerWidth) / frame.width, y: (cursor.y * innerHeight) / frame.height }} />
   {/if}
   {#if frame?.bar}
     <div hidden={dragging}>
@@ -249,6 +344,10 @@
     position: absolute;
     outline: 1px solid #fff;
     box-shadow: 0 0 0 100vmax rgb(0 0 0 / 35%);
+  }
+  .screen {
+    position: absolute;
+    inset: 0;
   }
   .target {
     outline: 3px solid #0090ff;

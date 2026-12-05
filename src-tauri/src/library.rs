@@ -17,7 +17,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::{
     editor, folders,
     metadata::{self, Edits, Kind, Metadata},
-    overlay, platform,
+    overlay, platform, presence,
     settings::Mode,
 };
 
@@ -41,18 +41,13 @@ pub fn directory(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(pictures.join("SnapScreen"))
 }
 
-/// Depuis l'éditeur : ouvre la bibliothèque et ferme l'éditeur appelant. Ses
-/// annotations sont déjà enregistrées : la page attend la fin des écritures.
+/// Depuis l'éditeur, qui sera fermé : la page attend d'abord la fin des écritures.
 #[tauri::command]
-pub fn show_library(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
-    show(&app).map_err(|e| e.to_string())?;
-    if window.label() != LABEL {
-        window.close().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+pub fn show_library(app: AppHandle) -> Result<(), String> {
+    show(&app).map_err(|e| e.to_string())
 }
 
-/// Ouvre la bibliothèque, ou la ramène au premier plan.
+/// Ouvre la bibliothèque, ou la ramène au premier plan, et ferme les éditeurs.
 pub fn show(app: &AppHandle) -> tauri::Result<()> {
     let window = match app.get_webview_window(LABEL) {
         Some(window) => window,
@@ -66,6 +61,7 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
             .build()?,
     };
     platform::present(&window)?;
+    presence::close_replaced(app, LABEL);
     notify_changed(app);
     Ok(())
 }

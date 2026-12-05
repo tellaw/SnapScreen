@@ -5,14 +5,16 @@ use std::{
     fs::OpenOptions,
     io::{Cursor, ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::mpsc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use image::{DynamicImage, ImageFormat, RgbImage, RgbaImage, codecs::jpeg::JpegEncoder};
 use percent_encoding::percent_decode_str;
-use tauri::{AppHandle, Manager, ipc::Request};
+use tauri::{AppHandle, Manager, WebviewWindow, ipc::Request};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::editor;
+use crate::{editor, platform};
 
 const JPEG_QUALITY: u8 = 92;
 
@@ -138,6 +140,64 @@ pub fn export_image(app: AppHandle, request: Request<'_>) -> Result<String, Stri
     let directory = downloads(&app)?;
     write_new(&directory, &stem, format.extension(), &bytes)
         .map_err(|e| format!("export impossible : {e}"))
+}
+
+/// Côté maximal de l'image qui suit le pointeur, en pixels.
+const PREVIEW: u32 = 220;
+
+/// Écrit l'image dans un dossier de passage et la fait glisser depuis la fenêtre,
+/// pour la déposer dans le Finder ou une autre application.
+#[tauri::command(async)]
+pub fn drag_image(window: WebviewWindow, request: Request<'_>) -> Result<(), String> {
+    let app = window.app_handle().clone();
+    let stem = clean(&header(&request, "stem")?);
+    let bytes = editor::png_of(&request)?;
+    let preview = DynamicImage::ImageRgba8(editor::decode(bytes)?).thumbnail(PREVIEW, PREVIEW);
+    let mut thumbnail = Cursor::new(Vec::new());
+    preview
+        .write_to(&mut thumbnail, ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+
+    let root = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("drag");
+    forget_old(&root);
+    // Un dossier par glissement : le fichier garde son nom sans rien remplacer.
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let directory = root.join(stamp.to_string());
+    std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let path = directory.join(format!("{stem}.png"));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+
+    let (sender, receiver) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(platform::drag_file(&window, &path, thumbnail.get_ref()));
+    })
+    .map_err(|e| e.to_string())?;
+    receiver.recv().map_err(|e| e.to_string())?
+}
+
+/// Les fichiers déposés ont pu n'être que référencés : ils restent un jour.
+fn forget_old(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(24 * 3600));
+        if old && let Err(e) = std::fs::remove_dir_all(entry.path()) {
+            eprintln!("glisser-déposer : {e}");
+        }
+    }
 }
 
 /// Montre dans le dossier Téléchargements un fichier qui vient d'être exporté.

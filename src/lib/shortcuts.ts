@@ -2,7 +2,7 @@
 // `key` est ce que la touche porte sur le clavier de l'utilisateur.
 
 export type Binding = { keys: string; key: string };
-export type Mode = "region" | "window" | "screen" | "scroll";
+export type Mode = "region" | "window" | "screen" | "scroll" | "repeat";
 export type Shortcuts = Record<Mode, Binding>;
 
 const SYMBOLS = [

@@ -21,6 +21,8 @@ export function fieldsOf(tool: Tool): Field[] {
       return ["symbol", "size", "shadow"];
     case "blur":
       return ["block"];
+    case "image":
+      return ["stroke", "strokeWidth", "shadow"];
     case "spotlight":
       return ["dim", "radius", "stroke", "strokeWidth"];
     case "magnifier":
