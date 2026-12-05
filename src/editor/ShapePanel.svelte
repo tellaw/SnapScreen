@@ -39,15 +39,15 @@
     max-height: calc(100% - 24px);
     padding: 16px;
     overflow-y: auto;
-    border: 1px solid rgb(255 255 255 / 12%);
+    border: 1px solid rgb(var(--ink) / 12%);
     border-radius: 18px;
-    background: #1f1f22;
-    box-shadow: 0 14px 44px rgb(0 0 0 / 50%);
+    background: var(--popup);
+    box-shadow: 0 14px 44px var(--shadow);
     cursor: default;
   }
   h2 {
     margin: 0 0 8px;
-    color: #a1a1a8;
+    color: var(--muted);
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.06em;
@@ -66,12 +66,12 @@
     padding: 0;
     border: 0;
     border-radius: 11px;
-    background: #2a2a2e;
-    color: #d8d8dd;
+    background: var(--control);
+    color: var(--soft);
     cursor: pointer;
   }
   button:hover {
-    background: #36363c;
+    background: var(--control-hover);
   }
   button.active {
     background: #0a6cd6;
@@ -81,10 +81,10 @@
     display: flex;
     justify-content: space-between;
     padding-top: 12px;
-    border-top: 1px solid rgb(255 255 255 / 8%);
+    border-top: 1px solid rgb(var(--ink) / 8%);
     font-size: 13px;
   }
   footer span {
-    color: #a1a1a8;
+    color: var(--muted);
   }
 </style>

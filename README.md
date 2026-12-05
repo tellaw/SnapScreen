@@ -29,7 +29,8 @@ revenir à la bibliothèque ferme l'éditeur. Les annotations sont déjà enregi
 
 L'application vit dans la barre des menus. Tant qu'une bibliothèque, un éditeur ou
 les réglages sont ouverts, elle apparaît aussi dans le **Dock**, dans `⌘Tab` et en
-haut de l'écran (menus SnapScreen, Fichier, Édition, Fenêtre). Exception : sur
+haut de l'écran (menus SnapScreen, Fichier, Édition, Présentation, Image, Outils, Objet, Capture, Fenêtre :
+les commandes de l'éditeur et de la bibliothèque, grisées quand elles ne s'appliquent pas). Exception : sur
 l'espace d'une application **en plein écran**, elle reste hors du Dock, faute de
 quoi macOS ferait changer d'espace. `Ctrl+Maj+1` capture une zone,
 `Ctrl+Maj+2` une fenêtre (surlignée au survol) : une barre apparaît en haut de
@@ -65,8 +66,12 @@ défilement). Pendant le tracé d'une zone, une **loupe** suit le pointeur ; les
 flèches ajustent d'un pixel, de dix avec `Maj`.
 En bas de l'éditeur, les **miniatures** de la bibliothèque (repliables) : un clic
 passe de l'une à l'autre dans la même fenêtre, les annotations étant enregistrées.
-**Texte** (en haut de l'éditeur) lit le texte de l'image, ou de la zone encadrée avec
-les poignées bleues : il se corrige puis se copie. La lecture est faite par macOS,
+**Redimensionner** change la taille de l'image : unité au choix (pixels, pourcentage,
+centimètres, millimètres, pouces), largeur et hauteur, proportions gardées ou non. Les
+annotations suivent et l'original part à la corbeille.
+
+**Texte** (en haut de l'éditeur) lit le texte d'une zone tracée à la souris, ou de toute
+l'image : il se corrige puis se copie. La lecture est faite par macOS,
 hors ligne.
 Dans l'éditeur, `⌘V` colle aussi une image venue d'ailleurs ; **Glisser** (en haut)
 dépose l'image annotée dans le Finder ou une messagerie ; **Mes styles**, à droite,

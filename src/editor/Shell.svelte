@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
+  import { onMenu } from "../lib/menu";
   import type { Capture } from "../library/filter";
   import Editor from "./Editor.svelte";
   import Filmstrip from "./Filmstrip.svelte";
@@ -47,7 +48,10 @@
     }
   }
 
-  onMount(() => void refresh());
+  onMount(() => {
+    void refresh();
+    return onMenu((action) => (action === "thumbnails" ? toggle() : editor?.command(action)));
+  });
 </script>
 
 <!-- Une capture a pu être prise ou importée pendant qu'on était ailleurs. -->

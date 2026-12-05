@@ -66,7 +66,6 @@ pub fn open(app: &AppHandle, name: &str) -> tauri::Result<()> {
             let label = state.0.lock().unwrap().add(name);
             WebviewWindowBuilder::new(app, label, WebviewUrl::App("editor.html".into()))
                 .title("SnapScreen — éditeur")
-                .theme(Some(tauri::Theme::Dark))
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(980.0, 560.0)
                 .visible(false)
@@ -152,6 +151,22 @@ pub fn crop_capture(
     let app = window.app_handle();
     let name = name_of(&window)?;
     library::crop(app, &name, area)?;
+    write_document(app, &name, &document)?;
+    library::notify_changed(app);
+    Ok(())
+}
+
+/// Change la taille de l'image. `document` porte les annotations remises à cette taille.
+#[tauri::command(async)]
+pub fn resize_capture(
+    window: WebviewWindow,
+    width: u32,
+    height: u32,
+    document: String,
+) -> Result<(), String> {
+    let app = window.app_handle();
+    let name = name_of(&window)?;
+    library::resize(app, &name, width, height)?;
     write_document(app, &name, &document)?;
     library::notify_changed(app);
     Ok(())

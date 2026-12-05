@@ -251,8 +251,8 @@
     width: 300px;
     min-height: 0;
     padding: 16px 18px;
-    border-left: 1px solid rgb(255 255 255 / 6%);
-    background: #18181a;
+    border-left: 1px solid rgb(var(--ink) / 6%);
+    background: var(--panel);
   }
   header {
     display: flex;
@@ -261,7 +261,7 @@
   }
   .kind {
     display: flex;
-    color: #8ec2ff;
+    color: var(--accent-text);
   }
   h2 {
     flex: 1;
@@ -271,7 +271,7 @@
   }
   h3 {
     margin: 0 0 9px;
-    color: #a1a1a8;
+    color: var(--muted);
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.06em;
@@ -279,7 +279,7 @@
   }
   p {
     margin: 0;
-    color: #a1a1a8;
+    color: var(--muted);
     line-height: 1.5;
   }
   .body {
@@ -314,13 +314,13 @@
     width: 30px;
     height: 30px;
     border-radius: 8px;
-    color: #a1a1a8;
+    color: var(--muted);
   }
   .small:hover:enabled {
-    background: #2a2a2e;
+    background: var(--control);
   }
   .danger {
-    color: #ff8a80;
+    color: var(--danger);
   }
   .variants {
     display: flex;
@@ -336,13 +336,13 @@
     height: 40px;
     border: 1.5px solid transparent;
     border-radius: 10px;
-    background: #2a2a2e;
-    color: #c9c9d0;
+    background: var(--control);
+    color: var(--soft);
   }
   .variants button.active {
     border-color: #3d8fe6;
     background: rgb(10 108 214 / 28%);
-    color: #fff;
+    color: var(--strong);
   }
   .stamps {
     display: grid;
@@ -353,7 +353,7 @@
     height: 36px;
     border: 1.5px solid transparent;
     border-radius: 9px;
-    background: #2a2a2e;
+    background: var(--control);
     font-size: 18px;
   }
   .stamps button.active {
@@ -373,15 +373,15 @@
     flex-direction: column;
     align-items: center;
     gap: 6px;
-    color: #a1a1a8;
+    color: var(--muted);
     font-size: 12px;
   }
   .color button {
     width: 100%;
     height: 36px;
-    border: 1px solid rgb(255 255 255 / 10%);
+    border: 1px solid rgb(var(--ink) / 10%);
     border-radius: 10px;
-    background: #2a2a2e;
+    background: var(--control);
   }
   .color button[aria-expanded="true"] {
     border-color: #3d8fe6;
@@ -409,8 +409,8 @@
     height: 32px;
     border: 0;
     border-radius: 8px;
-    background: #2a2a2e;
-    color: #e8e8ec;
+    background: var(--control);
+    color: var(--text);
     font: inherit;
     font-weight: 500;
   }
@@ -428,13 +428,13 @@
     width: 34px;
     height: 32px;
     border-radius: 8px;
-    background: #2a2a2e;
-    color: #c9c9d0;
+    background: var(--control);
+    color: var(--soft);
     font-size: 14px;
   }
   .toggle.active {
-    background: #4a4a52;
-    color: #fff;
+    background: var(--track);
+    color: var(--strong);
   }
   .bold {
     font-weight: 800;
@@ -449,7 +449,7 @@
   }
   .shadow {
     padding-top: 16px;
-    border-top: 1px solid rgb(255 255 255 / 8%);
+    border-top: 1px solid rgb(var(--ink) / 8%);
   }
   .heading {
     display: flex;
@@ -464,7 +464,7 @@
     width: 38px;
     height: 22px;
     border-radius: 999px;
-    background: #4a4a52;
+    background: var(--track);
   }
   .switch::after {
     position: absolute;
@@ -487,25 +487,25 @@
     gap: 2px;
     padding: 3px;
     border-radius: 10px;
-    background: #2a2a2e;
+    background: var(--control);
   }
   .segments button {
     flex: 1;
     height: 30px;
     border-radius: 7px;
-    color: #c9c9d0;
+    color: var(--soft);
     font-weight: 500;
   }
   .segments button.active {
-    background: #4a4a52;
-    color: #fff;
+    background: var(--track);
+    color: var(--strong);
   }
   .wide {
     flex: none;
     width: 100%;
     height: 38px;
     border-radius: 10px;
-    background: #2a2a2e;
+    background: var(--control);
     font-size: 14px;
     font-weight: 500;
   }

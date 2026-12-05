@@ -28,13 +28,13 @@
   }
   .name {
     width: 84px;
-    color: #c9c9d0;
+    color: var(--soft);
   }
   .value {
     width: 44px;
     text-align: right;
     font-weight: 600;
-    color: #e8e8ec;
+    color: var(--text);
   }
   input {
     flex: 1;
@@ -47,7 +47,7 @@
   input::-webkit-slider-runnable-track {
     height: 4px;
     border-radius: 2px;
-    background: linear-gradient(90deg, #0a6cd6 var(--share), #4a4a52 var(--share));
+    background: linear-gradient(90deg, #0a6cd6 var(--share), var(--track) var(--share));
   }
   input::-webkit-slider-thumb {
     appearance: none;
@@ -56,6 +56,6 @@
     margin-top: -7px;
     border-radius: 50%;
     background: #fff;
-    box-shadow: 0 1px 4px rgb(0 0 0 / 50%);
+    box-shadow: 0 1px 4px var(--shadow);
   }
 </style>

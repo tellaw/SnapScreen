@@ -13,9 +13,11 @@
   import { createdAt, exportName } from "./model/filename";
   import { bend, textArea } from "./model/geometry";
   import { History } from "./model/history";
+  import { resized, type Size } from "./model/resize";
   import { PRESETS, lookFor, presetOf, proportions, type Preset } from "./model/presets";
   import { defaultStyle, family } from "./model/style";
   import { FORMATS, copyImage, exportImage, flatten, loadImage, type Format } from "./output";
+  import ResizeDialog from "./ResizeDialog.svelte";
   import ShapePanel from "./ShapePanel.svelte";
   import { dimming, loadPictures, nodeFor } from "./shapes";
   import Swatches from "./Swatches.svelte";
@@ -46,6 +48,20 @@
   /** Lecture du texte de l'image, quand son panneau est ouvert. */
   let reading = $state.raw<{ source: Promise<Uint8Array>; zone: boolean } | null>(null);
   let menu = $state(false);
+  let textMenu = $state(false);
+  /** Taille de l'image montrée, tant que la boîte de redimensionnement est ouverte. */
+  let sizing = $state.raw<Size | null>(null);
+  /** Panneau des réglages, à droite : repliable, et son état est retenu. */
+  let inspecting = $state(localStorage.getItem("inspector") !== "closed");
+
+  function toggleInspector() {
+    // La saisie en cours est validée : ses réglages disparaissent avec le panneau.
+    commitText();
+    inspecting = !inspecting;
+    localStorage.setItem("inspector", inspecting ? "open" : "closed");
+  }
+  /** Choix de la zone à lire, tracée à la souris ; `box` en pixels de l'écran. */
+  let zoning = $state.raw<{ from: { x: number; y: number } | null; box: Box | null } | null>(null);
   let palette = $state(false);
   let title = $state("");
   let items = $state.raw<Item[]>([]);
@@ -129,6 +145,7 @@
 
   function choose(t: Tool) {
     commitText();
+    zoning = null;
     if (t === "crop") trim = null;
     const refit = tool === "crop" || t === "crop";
     tool = t;
@@ -465,15 +482,37 @@
    */
   async function applyTrim() {
     commitText();
-    if (!trim || !ready || readOnly) return;
+    if (!trim) return;
     const area = trim;
+    await rewrite("crop_capture", { area }, cropDocument(history.present, area), "Image recadrée. L'original est dans la corbeille.");
+  }
+
+  function openResize() {
+    if (tool === "crop") choose("select");
+    commitText();
+    menu = textMenu = panel = false;
+    reading = null;
+    zoning = null;
+    trim = null;
+    const area = view();
+    sizing = { width: Math.round(area.width), height: Math.round(area.height) };
+  }
+
+  async function applyResize(wanted: Size) {
+    sizing = null;
+    const next = resized(history.present, { width: image!.naturalWidth, height: image!.naturalHeight }, wanted);
+    await rewrite("resize_capture", { ...next.size }, next.doc, `Image redimensionnée à ${wanted.width} × ${wanted.height} px. L'original est dans la corbeille.`);
+  }
+
+  /** Réécrit l'image de la capture, avec les annotations qui vont avec. */
+  async function rewrite(command: string, args: Record<string, unknown>, next: Doc, done: string) {
+    if (!ready || readOnly) return;
     ready = false;
     try {
       error = "";
-      // Aucune écriture ancienne ne doit arriver après le recadrage.
+      // Aucune écriture ancienne ne doit arriver après la réécriture.
       await saving;
-      const next = cropDocument(history.present, area);
-      await invoke("crop_capture", { area, document: JSON.stringify(next) });
+      await invoke(command, { ...args, document: JSON.stringify(next) });
       const { image: loaded, release } = await loadImage(await invoke<ArrayBuffer>("editor_image"));
       dispose();
       dispose = release;
@@ -485,7 +524,7 @@
       cropped = next.crop !== null;
       select([]);
       fit();
-      announce("Image recadrée. L'original est dans la corbeille.");
+      announce(done);
       libraryChanged();
     } catch (e) {
       error = String(e);
@@ -756,7 +795,7 @@
 
   function down(e: Konva.KonvaEventObject<PointerEvent>) {
     if (!image || !ready || e.evt.button !== 0) return;
-    panel = menu = palette = false;
+    panel = menu = textMenu = palette = false;
     if (editing) {
       commitText();
       return;
@@ -941,22 +980,101 @@
       announce(`Dans Téléchargements : ${file}`, file);
     });
 
-  /** Lit le texte de ce qu'on voit, ou de la seule zone encadrée. */
-  function readText() {
+  /** Lit le texte de ce qu'on voit, ou de la seule zone donnée, en pixels de l'image. */
+  function readText(zone: Box | null = null) {
     commitText();
+    textMenu = false;
     const doc = history.present;
     // Annotations comprises : ce qui est flouté ne doit pas être lu.
-    reading = { source: flatten(image!, { ...doc, crop: trim ?? doc.crop }, false), zone: trim !== null };
+    reading = { source: flatten(image!, { ...doc, crop: zone ?? doc.crop }, false), zone: zone !== null };
+  }
+
+  function chooseZone() {
+    if (tool === "crop") choose("select");
+    commitText();
+    textMenu = panel = false;
+    reading = null;
+    trim = null;
+    select([]);
+    zoning = { from: null, box: null };
+  }
+
+  const zonePoint = (e: PointerEvent & { currentTarget: HTMLElement }) => {
+    const at = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - at.left, y: e.clientY - at.top };
+  };
+
+  function zoneStart(e: PointerEvent & { currentTarget: HTMLElement }) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    zoning = { from: zonePoint(e), box: null };
+  }
+
+  function zoneMove(e: PointerEvent & { currentTarget: HTMLElement }) {
+    if (!zoning?.from) return;
+    const to = zonePoint(e);
+    zoning = { from: zoning.from, box: boxBetween(zoning.from.x, zoning.from.y, to.x, to.y, false) };
+  }
+
+  function zoneEnd() {
+    const box = zoning?.box;
+    // Un simple clic ne désigne rien : le tracé reste proposé.
+    if (!box || box.width < 4 || box.height < 4) return void (zoning &&= { from: null, box: null });
+    zoning = null;
+    const area = view();
+    const within = (v: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, v)));
+    const left = within((box.x - position.x) / zoom, area.x, area.x + area.width);
+    const top = within((box.y - position.y) / zoom, area.y, area.y + area.height);
+    const width = within((box.x + box.width - position.x) / zoom, area.x, area.x + area.width) - left;
+    const height = within((box.y + box.height - position.y) / zoom, area.y, area.y + area.height) - top;
+    // Tracée à côté de l'image : rien à lire.
+    if (width < 4 || height < 4) return;
+    readText({ x: left, y: top, width, height });
+  }
+
+  // --- Menu --------------------------------------------------------------
+
+  /** Exécute une entrée du menu en haut de l'écran. */
+  export function command(action: string) {
+    if (action === "panel") return toggleInspector();
+    if (!ready || sizing) return;
+    if (action.startsWith("tool-")) return choose(action.slice(5) as Tool);
+    if (action.startsWith("export-")) return void exportAs(action.slice(7) as Format);
+    const run: Record<string, () => unknown> = {
+      copy,
+      "keep-copy": keepCopy,
+      undo: () => step("undo"),
+      redo: () => step("redo"),
+      resize: () => !readOnly && openResize(),
+      "text-zone": chooseZone,
+      "text-all": () => readText(),
+      shapes: () => (panel = !panel),
+      duplicate,
+      delete: remove,
+      front: () => selected.length && commit(reordered(history.present.items, selected, "front")),
+      back: () => selected.length && commit(reordered(history.present.items, selected, "back")),
+      fit,
+      actual: () => zoomTo(1),
+      "zoom-in": () => zoomTo(zoom * 1.25),
+      "zoom-out": () => zoomTo(zoom / 1.25),
+    };
+    run[action]?.();
   }
 
   // --- Clavier -----------------------------------------------------------
 
   function key(e: KeyboardEvent) {
-    if (!ready || editing) return;
+    if (!ready || editing || sizing) return;
     if ((e.target as HTMLElement).matches?.("input, select, textarea")) return;
     const command = e.metaKey || e.ctrlKey;
     const k = e.key.toLowerCase();
     // Un recadrage en attente prend la main sur l'enregistrement et l'annulation.
+    if (zoning && k === "escape") {
+      zoning = null;
+      e.preventDefault();
+      return;
+    }
     if (trim && ((command && (k === "s" || k === "z")) || k === "escape")) {
       if (k === "s") void applyTrim();
       else trim = null;
@@ -989,7 +1107,7 @@
     else if (k === "f") panel = !panel;
     else if (k === "delete" || k === "backspace") remove();
     else if (k === "escape") {
-      if (panel || menu || palette) panel = menu = palette = false;
+      if (panel || menu || textMenu || palette) panel = menu = textMenu = palette = false;
       else select([]);
     }
     else if ((k === "[" || k === "]") && selected.length) commit(reordered(history.present.items, selected, k === "]" ? "front" : "back"));
@@ -1004,7 +1122,7 @@
 
   /** « Coller » du menu : le clavier, lui, passe par `key`. */
   function pasteFromMenu(e: ClipboardEvent) {
-    if (editing || (e.target as HTMLElement).matches?.("input, textarea")) return;
+    if (editing || sizing || (e.target as HTMLElement).matches?.("input, textarea")) return;
     e.preventDefault();
     void pasteAny();
   }
@@ -1099,6 +1217,10 @@
 
 <svelte:window onkeydown={key} onpointermove={move} onpointerup={up} onpaste={pasteFromMenu} />
 
+{#if sizing}
+  <ResizeDialog current={sizing} apply={applyResize} close={() => (sizing = null)} />
+{/if}
+
 <div class="editor">
   <header>
     <svg class="logo" width="26" height="26" viewBox="0 0 32 32" role="img" aria-label="SnapScreen">
@@ -1118,11 +1240,23 @@
     <button class="square" aria-label="Annuler" title="Annuler (⌘Z)" disabled={!canUndo} onclick={() => step("undo")}><Icon name="undo" size={19} /></button>
     <button class="square" aria-label="Rétablir" title="Rétablir (⇧⌘Z)" disabled={!canRedo} onclick={() => step("redo")}><Icon name="redo" size={19} /></button>
     <button class="text" title="Ajouter une copie annotée à la bibliothèque" disabled={!ready} onclick={keepCopy}>Dupliquer</button>
-    <button class="text" title="Extraire le texte de l'image, ou de la zone encadrée avec les poignées" disabled={!ready} onclick={readText}>Texte</button>
+    <button class="text" title="Changer la taille de l'image" disabled={!ready || readOnly} onclick={openResize}>Redimensionner</button>
+    <div class="menu">
+      <button class="text" title="Extraire le texte (OCR)" aria-haspopup="menu" aria-expanded={textMenu} disabled={!ready} onclick={() => { menu = false; textMenu = !textMenu; }}>
+        Texte<Icon name="chevron" size={14} />
+      </button>
+      {#if textMenu}
+        <div class="items" role="menu">
+          <button role="menuitem" onclick={chooseZone}><span>Sélectionner une zone</span></button>
+          <button role="menuitem" onclick={() => readText()}><span>Toute l'image</span></button>
+          <p>Lecture du texte, hors ligne</p>
+        </div>
+      {/if}
+    </div>
     <!-- Un bloc, pas un bouton : WebKit ne fait pas glisser les boutons. -->
     <div class="drag" class:off={!ready} role="button" tabindex="-1" draggable={ready} title="Glisser l'image vers le Finder, un mail ou une messagerie" onpointerdown={prepareDrag} ondragstart={dragOut}>⠿ Glisser</div>
     <div class="menu">
-      <button class="secondary" aria-haspopup="menu" aria-expanded={menu} disabled={!ready} onclick={() => (menu = !menu)}>
+      <button class="secondary" aria-haspopup="menu" aria-expanded={menu} disabled={!ready} onclick={() => { textMenu = false; menu = !menu; }}>
         <Icon name="export" size={16} />Exporter<Icon name="chevron" size={14} />
       </button>
       {#if menu}
@@ -1137,6 +1271,9 @@
       {/if}
     </div>
     <button class="primary" title="Copier l'image (⌘C)" disabled={!ready} onclick={copy}><Icon name="duplicate" size={16} />Copier</button>
+    <button class="square side" class:on={inspecting} aria-label="Afficher ou masquer le panneau de droite" title="{inspecting ? "Masquer" : "Afficher"} le panneau de droite" aria-pressed={inspecting} onclick={toggleInspector}>
+      <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4h13A2.5 2.5 0 0 1 21 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11A2.5 2.5 0 0 1 5.5 4zM15 4v16" /></svg>
+    </button>
   </header>
 
   {#if error}
@@ -1198,7 +1335,7 @@
         </div>
       {/if}
 
-      {#if placed && ready && !readOnly && tool !== "crop" && !editing && (trim || !selection.length)}
+      {#if placed && ready && !readOnly && !zoning && tool !== "crop" && !editing && (trim || !selection.length)}
         <CropFrame area={placed.area} at={placed.at} zoom={placed.zoom} box={trim} change={(box) => (trim = box)} />
       {/if}
       {#if trim}
@@ -1211,6 +1348,15 @@
 
       {#if panel}
         <ShapePanel {tool} pick={choose} />
+      {/if}
+
+      {#if zoning}
+        <div class="zoning" role="application" aria-label="Tracez la zone à lire" onpointerdown={zoneStart} onpointermove={zoneMove} onpointerup={zoneEnd}>
+          {#if zoning.box}
+            <div style="left:{zoning.box.x}px;top:{zoning.box.y}px;width:{zoning.box.width}px;height:{zoning.box.height}px"></div>
+          {/if}
+          <span>Tracez la zone à lire · Échap pour annuler</span>
+        </div>
       {/if}
 
       {#if reading}
@@ -1227,16 +1373,18 @@
       </div>
     </div>
 
-    <Inspector {kind} {frame} count={selection.length} {fields} {style} {extras} {items} selected={selection.map((i) => i.id)} {cropped}
-      {preset} {applyPreset} favorites={shownFavorites} {canSave} {saveFavorite} {applyFavorite} forgetFavorite={(id) => keep(favorites.filter((f) => f.id !== id))} {setStyle} {setExtra} {setVariant} {duplicate} {remove} {uncrop} {pickLayer}
-      shiftLayer={(id, by) => commit(shifted(history.present.items, id, by))} />
+    {#if inspecting}
+      <Inspector {kind} {frame} count={selection.length} {fields} {style} {extras} {items} selected={selection.map((i) => i.id)} {cropped}
+        {preset} {applyPreset} favorites={shownFavorites} {canSave} {saveFavorite} {applyFavorite} forgetFavorite={(id) => keep(favorites.filter((f) => f.id !== id))} {setStyle} {setExtra} {setVariant} {duplicate} {remove} {uncrop} {pickLayer}
+        shiftLayer={(id, by) => commit(shifted(history.present.items, id, by))} />
+    {/if}
   </div>
 </div>
 
 <style>
   .drag {
     padding: 7px 12px;
-    border: 1px dashed rgb(255 255 255 / 25%);
+    border: 1px dashed rgb(var(--ink) / 25%);
     border-radius: 9px;
     font-weight: 500;
     white-space: nowrap;
@@ -1249,6 +1397,32 @@
     opacity: 0.35;
     cursor: default;
   }
+  .zoning {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .zoning div {
+    position: absolute;
+    border: 1px solid #fff;
+    outline: 1px solid #0a84ff;
+    background: rgb(10 132 255 / 18%);
+  }
+  .zoning span {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: rgb(0 0 0 / 75%);
+    color: #fff;
+    white-space: nowrap;
+    pointer-events: none;
+    transform: translateX(-50%);
+  }
   .trim {
     position: absolute;
     bottom: 56px;
@@ -1257,10 +1431,10 @@
     align-items: center;
     gap: 10px;
     padding: 8px 12px;
-    border: 1px solid rgb(255 255 255 / 14%);
+    border: 1px solid rgb(var(--ink) / 14%);
     border-radius: 10px;
-    background: #2a2a2e;
-    box-shadow: 0 6px 20px rgb(0 0 0 / 40%);
+    background: var(--control);
+    box-shadow: 0 6px 20px var(--shadow);
     white-space: nowrap;
     transform: translateX(-50%);
   }
@@ -1268,7 +1442,7 @@
     padding: 5px 12px;
     border: 0;
     border-radius: 6px;
-    background: rgb(255 255 255 / 12%);
+    background: rgb(var(--ink) / 12%);
     color: inherit;
     font: inherit;
   }
@@ -1281,14 +1455,13 @@
     opacity: 0.65;
   }
   :global(:root) {
-    color-scheme: dark;
     font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
   :global(body) {
     margin: 0;
-    background: #1e1e20;
-    color: #f5f5f7;
+    background: var(--bg);
+    color: var(--text);
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
@@ -1306,7 +1479,7 @@
     gap: 8px;
     height: 52px;
     padding: 0 14px 0 16px;
-    border-bottom: 1px solid rgb(255 255 255 / 6%);
+    border-bottom: 1px solid rgb(var(--ink) / 6%);
   }
   .logo {
     flex: none;
@@ -1314,7 +1487,7 @@
   .back {
     gap: 4px;
     padding: 0 12px 0 6px;
-    color: #d8d8dd;
+    color: var(--soft);
   }
   .back svg {
     fill: none;
@@ -1325,7 +1498,7 @@
   }
   .title {
     overflow: hidden;
-    color: #a1a1a8;
+    color: var(--muted);
     font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1334,7 +1507,7 @@
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    color: #a1a1a8;
+    color: var(--muted);
     text-align: right;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1354,7 +1527,7 @@
     cursor: pointer;
   }
   button:hover:enabled {
-    background: rgb(255 255 255 / 8%);
+    background: rgb(var(--ink) / 8%);
   }
   button:disabled {
     opacity: 0.35;
@@ -1363,12 +1536,23 @@
   .link {
     height: 34px;
     padding: 0 10px;
-    color: #8ec2ff;
+    color: var(--accent-text);
   }
   .square {
     width: 34px;
     height: 34px;
-    color: #d8d8dd;
+    color: var(--soft);
+  }
+  .side svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .side.on {
+    background: rgb(10 132 255 / 22%);
+    color: var(--accent-text);
   }
   .text,
   .secondary,
@@ -1380,8 +1564,8 @@
     font-weight: 500;
   }
   .secondary {
-    border: 1px solid rgb(255 255 255 / 10%);
-    background: #2a2a2e;
+    border: 1px solid rgb(var(--ink) / 10%);
+    background: var(--control);
     font-weight: 600;
   }
   .primary,
@@ -1400,10 +1584,10 @@
     z-index: 5;
     width: 220px;
     padding: 5px;
-    border: 1px solid rgb(255 255 255 / 12%);
+    border: 1px solid rgb(var(--ink) / 12%);
     border-radius: 12px;
-    background: #1f1f22;
-    box-shadow: 0 14px 44px rgb(0 0 0 / 50%);
+    background: var(--popup);
+    box-shadow: 0 14px 44px var(--shadow);
   }
   .items button {
     justify-content: space-between;
@@ -1414,16 +1598,16 @@
   }
   .items p {
     margin: 4px 10px;
-    color: #a1a1a8;
+    color: var(--muted);
     font-size: 11px;
   }
   .hint {
-    color: #a1a1a8;
+    color: var(--muted);
   }
   .error {
     margin: 0;
     padding: 6px 16px;
-    color: #ff8a80;
+    color: var(--danger);
   }
   .main {
     display: flex;
@@ -1440,22 +1624,22 @@
     width: 68px;
     padding: 10px 0;
     overflow-y: auto;
-    border-right: 1px solid rgb(255 255 255 / 6%);
-    background: #18181a;
+    border-right: 1px solid rgb(var(--ink) / 6%);
+    background: var(--panel);
   }
   .rule {
     flex: none;
     width: 30px;
     height: 1px;
     margin: 3px 0;
-    background: rgb(255 255 255 / 14%);
+    background: rgb(var(--ink) / 14%);
   }
   .tool {
     position: relative;
     width: 44px;
     height: 40px;
     border-radius: 11px;
-    color: #d8d8dd;
+    color: var(--soft);
   }
   .tool.active,
   .tool.active:hover:enabled {
@@ -1477,7 +1661,7 @@
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    background: #2b2b2f;
+    background: var(--canvas);
   }
   .drawing {
     cursor: crosshair;
@@ -1506,10 +1690,10 @@
     align-items: center;
     gap: 2px;
     padding: 4px;
-    border: 1px solid rgb(255 255 255 / 12%);
+    border: 1px solid rgb(var(--ink) / 12%);
     border-radius: 11px;
-    background: #1f1f22;
-    box-shadow: 0 8px 22px rgb(0 0 0 / 40%);
+    background: var(--popup);
+    box-shadow: 0 8px 22px var(--shadow);
     cursor: default;
   }
   .floating {
@@ -1520,7 +1704,7 @@
     width: 30px;
     height: 30px;
     border-radius: 8px;
-    color: #d8d8dd;
+    color: var(--soft);
   }
   .floating .rule {
     width: 1px;
@@ -1528,7 +1712,7 @@
     margin: 0 2px;
   }
   .floating .danger {
-    color: #ff8a80;
+    color: var(--danger);
   }
   .dot {
     width: 18px;
@@ -1555,7 +1739,7 @@
     position: absolute;
     bottom: 22px;
     left: 18px;
-    color: #a1a1a8;
+    color: var(--muted);
     font-size: 12px;
     pointer-events: none;
   }

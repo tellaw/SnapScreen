@@ -121,7 +121,7 @@
     height: 18px;
     padding: 0;
     border-radius: 50%;
-    background: #18181a;
+    background: var(--panel);
     line-height: 18px;
   }
   .tile:hover .forget,
@@ -132,7 +132,7 @@
   input {
     height: 32px;
     border-radius: 8px;
-    background: #2a2a2e;
+    background: var(--control);
   }
   .wide {
     width: 100%;
@@ -147,7 +147,7 @@
     min-width: 0;
     padding: 0 8px;
     border: 0;
-    color: #e8e8ec;
+    color: var(--text);
     font: inherit;
   }
   .ok {

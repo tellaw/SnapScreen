@@ -1,0 +1,49 @@
+/* Couleurs de la bibliothèque et de l'éditeur : elles suivent le mode clair ou
+   sombre du système. */
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  /* Autour de l'image, dans l'éditeur. */
+  --canvas: #e4e6ec;
+  --panel: #f3f4f7;
+  --card: #f3f4f7;
+  --field: #fff;
+  --control: #e8eaef;
+  --control-hover: #dde0e7;
+  --track: #cdd0d8;
+  --popup: #fff;
+  --text: #1d1d22;
+  --soft: #3a3a40;
+  --muted: #5f6068;
+  /* Texte d'un élément choisi, sur fond teinté. */
+  --strong: #1d1d22;
+  --accent-text: #0a6cd6;
+  --danger: #c0392b;
+  /* Traits et voiles : `rgb(var(--ink) / 12%)`. */
+  --ink: 0 0 0;
+  --shadow: rgb(20 30 50 / 22%);
+  --glass: rgb(255 255 255 / 94%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e20;
+    --canvas: #2b2b2f;
+    --panel: #18181a;
+    --card: #28282c;
+    --field: #2c2c31;
+    --control: #2a2a2e;
+    --control-hover: #36363c;
+    --track: #4a4a52;
+    --popup: #1f1f22;
+    --text: #f5f5f7;
+    --soft: #d8d8dd;
+    --muted: #a1a1a8;
+    --strong: #fff;
+    --accent-text: #8ec2ff;
+    --danger: #ff8a80;
+    --ink: 255 255 255;
+    --shadow: rgb(0 0 0 / 50%);
+    --glass: rgb(44 44 49 / 94%);
+  }
+}

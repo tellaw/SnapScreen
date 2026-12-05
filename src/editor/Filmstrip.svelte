@@ -49,8 +49,8 @@
 <style>
   section {
     flex: none;
-    border-top: 1px solid rgb(255 255 255 / 8%);
-    background: #18181a;
+    border-top: 1px solid rgb(var(--ink) / 8%);
+    background: var(--panel);
   }
   button {
     border: 0;
@@ -70,13 +70,13 @@
     width: 100%;
     height: 26px;
     background: transparent;
-    color: #a1a1a8;
+    color: var(--muted);
     font-size: 12px;
     font-weight: 600;
   }
   .toggle:hover {
-    background: rgb(255 255 255 / 5%);
-    color: #f5f5f7;
+    background: rgb(var(--ink) / 5%);
+    color: var(--text);
   }
   svg {
     fill: none;
@@ -103,12 +103,12 @@
     overflow: hidden;
     border: 2px solid transparent;
     border-radius: 9px;
-    background: #2b2b2f;
-    color: #a1a1a8;
+    background: var(--canvas);
+    color: var(--muted);
     font-size: 11px;
   }
   .item:hover {
-    background: #36363b;
+    background: var(--control-hover);
   }
   .item.active {
     border-color: #0a84ff;
@@ -116,6 +116,6 @@
   p {
     margin: 0;
     padding: 0 12px 6px;
-    color: #ff8a80;
+    color: var(--danger);
   }
 </style>

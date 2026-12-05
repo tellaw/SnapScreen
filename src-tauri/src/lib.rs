@@ -59,6 +59,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(overlay::State::from_env())
         .manage(editor::State::default())
+        .manage(menu::State::default())
         .manage(preview::State::default())
         .manage(shortcuts::State::default())
         .manage(preferences::State::default())
@@ -113,6 +114,7 @@ pub fn run() {
             editor::load_document,
             editor::save_document,
             editor::crop_capture,
+            editor::resize_capture,
             editor::clipboard_image,
             editor::copy_image,
             editor::save_copy,
@@ -160,7 +162,13 @@ pub fn run() {
                         }
                     }
                     "updates" => updates::check_now(app),
+                    "folder" => {
+                        if let Err(e) = library::open_library_folder(app.clone()) {
+                            eprintln!("dossier des captures : {e}");
+                        }
+                    }
                     "quit" => app.exit(0),
+                    id if menu::dispatch(app, id) => {}
                     id => {
                         if let Some((mode, _)) = id
                             .parse()
@@ -197,6 +205,11 @@ pub fn run() {
         RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Focused(true),
+            ..
+        } => menu::focused(app, &label),
         RunEvent::WindowEvent {
             event: WindowEvent::Destroyed,
             ..

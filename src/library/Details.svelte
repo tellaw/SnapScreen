@@ -133,8 +133,8 @@
     width: 300px;
     padding: 12px 20px 20px;
     overflow-y: auto;
-    border-left: 1px solid rgb(0 0 0 / 8%);
-    background: #f3f4f7;
+    border-left: 1px solid rgb(var(--ink) / 8%);
+    background: var(--panel);
   }
   aside > * {
     flex: none;
@@ -153,9 +153,9 @@
   .preview {
     height: 156px;
     padding: 8px;
-    border: 1px solid rgb(0 0 0 / 8%);
+    border: 1px solid rgb(var(--ink) / 8%);
     border-radius: 12px;
-    background: #fff;
+    background: var(--field);
     overflow: hidden;
   }
   .name {
@@ -176,13 +176,13 @@
   }
   .name input:hover,
   .name input:focus {
-    border-color: rgb(0 0 0 / 14%);
-    background: #fff;
+    border-color: rgb(var(--ink) / 14%);
+    background: var(--field);
   }
   .star {
     display: flex;
     padding: 4px;
-    color: #5f6068;
+    color: var(--muted);
   }
   .star.on {
     color: #d99a00;
@@ -195,11 +195,11 @@
     justify-content: space-between;
     gap: 12px;
     padding: 8px 0;
-    border-bottom: 1px solid rgb(0 0 0 / 8%);
+    border-bottom: 1px solid rgb(var(--ink) / 8%);
     font-size: 13px;
   }
   dt {
-    color: #5f6068;
+    color: var(--muted);
   }
   dd {
     margin: 0;
@@ -210,7 +210,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    color: #5f6068;
+    color: var(--muted);
     font-size: 12px;
   }
   select,
@@ -219,10 +219,10 @@
     box-sizing: border-box;
     width: 100%;
     padding: 0 10px;
-    border: 1px solid rgb(0 0 0 / 14%);
+    border: 1px solid rgb(var(--ink) / 14%);
     border-radius: 9px;
-    background: #fff;
-    color: #1d1d22;
+    background: var(--field);
+    color: var(--text);
     font: inherit;
     font-size: 14px;
   }
@@ -234,7 +234,7 @@
     appearance: none;
     -webkit-appearance: none;
     padding-right: 30px;
-    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238a8a92' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 10px center;
+    background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238a8a92' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 10px center;
   }
   textarea {
     padding-block: 8px;
@@ -288,9 +288,9 @@
     flex: 1;
     gap: 5px;
     height: 36px;
-    border: 1px solid rgb(0 0 0 / 14%);
+    border: 1px solid rgb(var(--ink) / 14%);
     border-radius: 9px;
-    background: #fff;
+    background: var(--field);
     font-size: 13px;
     font-weight: 500;
   }
@@ -298,6 +298,6 @@
     font-weight: 600;
   }
   .group .danger {
-    color: #c0392b;
+    color: var(--danger);
   }
 </style>

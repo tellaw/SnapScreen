@@ -202,8 +202,8 @@
     width: 260px;
     min-height: 0;
     padding: 12px 14px 16px;
-    border-right: 1px solid rgb(0 0 0 / 8%);
-    background: #f3f4f7;
+    border-right: 1px solid rgb(var(--ink) / 8%);
+    background: var(--panel);
   }
   .rail {
     align-items: center;
@@ -223,7 +223,7 @@
     padding: 0 0 12px;
   }
   em {
-    color: #0a6cd6;
+    color: var(--accent-text);
     font-style: normal;
   }
   .places {
@@ -246,7 +246,7 @@
   h2 {
     margin: 0;
     padding: 18px 10px 6px;
-    color: #5f6068;
+    color: var(--muted);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.07em;
@@ -285,7 +285,7 @@
     white-space: nowrap;
   }
   .row small {
-    color: #5f6068;
+    color: var(--muted);
     font-size: 13px;
     font-weight: 400;
   }
@@ -302,7 +302,7 @@
     border-radius: 3px;
   }
   .row:hover {
-    background: rgb(0 0 0 / 5%);
+    background: rgb(var(--ink) / 5%);
   }
   .row.active {
     background: #0a6cd6;
@@ -327,9 +327,9 @@
     gap: 8px;
     height: 34px;
     margin-top: 4px;
-    border: 1px dashed rgb(0 0 0 / 25%);
+    border: 1px dashed rgb(var(--ink) / 25%);
     border-radius: 9px;
-    color: #5f6068;
+    color: var(--muted);
     font-size: 14px;
     font-weight: 500;
   }
@@ -342,17 +342,17 @@
   .manage button {
     padding: 3px 8px;
     border-radius: 6px;
-    color: #0a6cd6;
+    color: var(--accent-text);
     font-size: 12px;
     font-weight: 500;
   }
   .manage .danger {
-    color: #c0392b;
+    color: var(--danger);
   }
   .manage p {
     margin: 0;
     padding: 0 8px;
-    color: #5f6068;
+    color: var(--muted);
     font-size: 11px;
   }
   input {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMenu } from "../lib/menu";
   import { shortcutText, type Shortcuts } from "../lib/shortcuts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -114,7 +115,7 @@
 
   const describe = (name: string, change: Partial<Edits>) => (saving = saving.then(() => save(name, change)).catch((e) => (error = String(e))));
 
-  // SnapScreen n'a pas de menu en haut de l'écran : ses commandes sont ici.
+  // Le menu en haut de l'écran n'est là qu'avec le Dock : les commandes sont aussi ici.
   const CAPTURES = [
     { mode: "region", label: "Zone", title: "Capturer une zone" },
     { mode: "window", label: "Fenêtre", title: "Capturer une fenêtre" },
@@ -168,6 +169,25 @@
       e.preventDefault();
       act("quit_app");
     }
+  }
+
+  /** Exécute une entrée du menu en haut de l'écran. */
+  function command(action: string) {
+    menu = null;
+    exporting = "";
+    if (action === "import") return void (importing || picker.click());
+    if (action === "search") return search?.select();
+    if (action === "sidebar") return toggleSidebar();
+    if (action === "panel") return toggleDetails();
+    // Le reste porte sur la capture désignée.
+    const capture = selected;
+    if (!capture) return;
+    if (action === "copy") void output(capture, "clipboard");
+    else if (action.startsWith("export-")) void output(capture, action.slice(7) as Format);
+    else if (action === "open") void run("open_capture", capture.name);
+    else if (action === "reveal") void run("reveal_capture", capture.name);
+    else if (action === "trash") void run("trash_capture", capture.name);
+    else if (action === "favorite") void describe(capture.name, { favorite: !capture.favorite });
   }
 
   /** Un clic ailleurs ferme le menu ouvert. */
@@ -273,7 +293,9 @@
     const changed = listen<Shortcuts>("shortcuts-changed", (e) => (shortcuts = e.payload));
     const unlisten = listen("library-changed", refresh);
     unlisten.then(refresh);
+    const stopMenu = onMenu(command);
     return () => {
+      stopMenu();
       void unlisten.then((stop) => stop());
       void changed.then((stop) => stop());
     };
@@ -512,15 +534,14 @@
 
 <style>
   :global(:root) {
-    color-scheme: light;
     font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
   :global(body) {
     margin: 0;
     overflow: hidden;
-    background: #fff;
-    color: #1d1d22;
+    background: var(--bg);
+    color: var(--text);
     user-select: none;
     -webkit-user-select: none;
   }
@@ -595,9 +616,9 @@
   .import,
   .more {
     height: 32px;
-    border: 1px solid rgb(0 0 0 / 14%);
+    border: 1px solid rgb(var(--ink) / 14%);
     border-radius: 9px;
-    background: #fff;
+    background: var(--field);
     font-size: 13px;
     font-weight: 600;
     white-space: nowrap;
@@ -608,7 +629,7 @@
   }
   .more {
     width: 32px;
-    color: #3a3a40;
+    color: var(--soft);
   }
   .rail .import,
   .rail .more {
@@ -628,9 +649,9 @@
     flex-direction: column;
     min-width: 230px;
     padding: 5px;
-    border: 1px solid rgb(0 0 0 / 12%);
+    border: 1px solid rgb(var(--ink) / 12%);
     border-radius: 11px;
-    background: #fff;
+    background: var(--popup);
     box-shadow: 0 12px 32px rgb(20 30 50 / 22%);
   }
   .up .items {
@@ -668,7 +689,7 @@
     width: 100%;
     margin: 4px 0;
     border: 0;
-    border-top: 1px solid rgb(0 0 0 / 10%);
+    border-top: 1px solid rgb(var(--ink) / 10%);
   }
   .about {
     gap: 2px;
@@ -676,7 +697,7 @@
     padding: 12px 14px;
   }
   .about .release {
-    color: #5f6068;
+    color: var(--muted);
   }
   .about dl {
     display: grid;
@@ -685,7 +706,7 @@
     margin: 0;
   }
   .about dt {
-    color: #5f6068;
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -720,7 +741,7 @@
     white-space: nowrap;
   }
   .count {
-    color: #5f6068;
+    color: var(--muted);
     font-size: 15px;
     white-space: nowrap;
   }
@@ -729,12 +750,12 @@
     width: 36px;
     height: 36px;
     border-radius: 10px;
-    background: rgb(0 0 0 / 6%);
-    color: #3a3a40;
+    background: rgb(var(--ink) / 6%);
+    color: var(--soft);
   }
   .toggle[aria-pressed="true"] {
     background: rgb(10 108 214 / 14%);
-    color: #0a6cd6;
+    color: var(--accent-text);
   }
   .end {
     margin-left: auto;
@@ -748,10 +769,10 @@
   .chip {
     box-sizing: border-box;
     height: 38px;
-    border: 1px solid rgb(0 0 0 / 12%);
+    border: 1px solid rgb(var(--ink) / 12%);
     border-radius: 10px;
-    background-color: #fff;
-    color: #1d1d22;
+    background-color: var(--field);
+    color: var(--text);
     font: inherit;
     font-size: 14px;
     font-weight: 500;
@@ -763,7 +784,7 @@
     gap: 10px;
     min-width: 220px;
     padding: 0 14px;
-    color: #5f6068;
+    color: var(--muted);
   }
   .search:focus-within {
     border-color: #0a6cd6;
@@ -793,13 +814,13 @@
   .chip[aria-pressed="true"] {
     border-color: #0a6cd6;
     background: rgb(10 108 214 / 14%);
-    color: #0a6cd6;
+    color: var(--accent-text);
   }
   .error {
     flex: none;
     margin: 0;
     padding: 0 26px;
-    color: #c0392b;
+    color: var(--danger);
   }
   .scroll {
     flex: 1;
@@ -808,7 +829,7 @@
     overflow-y: auto;
   }
   .empty {
-    color: #5f6068;
+    color: var(--muted);
     font-size: 14px;
   }
   ul {
@@ -831,9 +852,9 @@
   .card {
     position: relative;
     padding: 10px;
-    border: 1px solid rgb(0 0 0 / 7%);
+    border: 1px solid rgb(var(--ink) / 7%);
     border-radius: 16px;
-    background: #f3f4f7;
+    background: var(--card);
     container-type: inline-size;
   }
   .selected .card {
@@ -847,7 +868,7 @@
     padding: 0;
     overflow: hidden;
     border-radius: 8px;
-    background: #fff;
+    background: var(--field);
   }
   .star {
     position: absolute;
@@ -860,9 +881,9 @@
     height: 30px;
     padding: 0;
     border-radius: 50%;
-    background: rgb(255 255 255 / 92%);
+    background: var(--glass);
     box-shadow: 0 1px 4px rgb(0 0 0 / 15%);
-    color: #5f6068;
+    color: var(--muted);
   }
   .star.on {
     color: #d99a00;
@@ -878,7 +899,7 @@
     gap: 4px;
     padding: 7px;
     border-radius: 12px;
-    background: rgb(255 255 255 / 94%);
+    background: var(--glass);
     box-shadow: 0 6px 20px rgb(20 30 50 / 25%);
     opacity: 0;
     pointer-events: none;
@@ -900,21 +921,21 @@
     font-weight: 600;
   }
   .outline {
-    border: 1px solid rgb(0 0 0 / 14%);
-    background: #fff;
+    border: 1px solid rgb(var(--ink) / 14%);
+    background: var(--field);
   }
   .icon {
     width: 28px;
     height: 32px;
     padding: 0;
     border-radius: 8px;
-    color: #3a3a40;
+    color: var(--soft);
   }
   .icon:hover {
-    background: rgb(0 0 0 / 6%);
+    background: rgb(var(--ink) / 6%);
   }
   .icon.danger {
-    color: #c0392b;
+    color: var(--danger);
   }
   .space {
     flex: 1;
@@ -942,7 +963,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    color: #5f6068;
+    color: var(--muted);
   }
   .caption span {
     overflow: hidden;
@@ -958,8 +979,8 @@
     height: 24px;
     padding: 0 8px;
     border-radius: 7px;
-    background: rgb(0 0 0 / 6%);
-    color: #3a3a40;
+    background: rgb(var(--ink) / 6%);
+    color: var(--soft);
     font-size: 12px;
     font-weight: 500;
   }
@@ -985,16 +1006,16 @@
     width: 30px;
     height: 30px;
     background: transparent;
-    color: #5f6068;
+    color: var(--muted);
   }
   .nothing {
     flex: none;
     box-sizing: border-box;
     width: 300px;
     padding: 12px 20px;
-    border-left: 1px solid rgb(0 0 0 / 8%);
-    background: #f3f4f7;
-    color: #5f6068;
+    border-left: 1px solid rgb(var(--ink) / 8%);
+    background: var(--panel);
+    color: var(--muted);
   }
   .dropzone {
     position: absolute;

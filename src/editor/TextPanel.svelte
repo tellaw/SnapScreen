@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
 
-  /** `source` : l'image à lire, en PNG ; `zone` : seule la partie encadrée. */
+  /** `source` : l'image à lire, en PNG ; `zone` : seule la partie choisie. */
   let { source, zone, close }: { source: Promise<Uint8Array>; zone: boolean; close: () => void } = $props();
 
   let text = $state("");
@@ -42,7 +42,7 @@
 
 <div class="panel" role="dialog" aria-label="Texte de l'image" tabindex="-1" onkeydown={key}>
   <header>
-    <strong>{zone ? "Texte de la zone encadrée" : "Texte de l'image"}</strong>
+    <strong>{zone ? "Texte de la zone" : "Texte de l'image"}</strong>
     <button class="close" aria-label="Fermer" title="Fermer (Échap)" onclick={close}>✕</button>
   </header>
   {#if reading}
@@ -72,10 +72,10 @@
     width: min(380px, calc(100% - 24px));
     max-height: calc(100% - 70px);
     padding: 12px;
-    border: 1px solid rgb(255 255 255 / 12%);
+    border: 1px solid rgb(var(--ink) / 12%);
     border-radius: 12px;
-    background: #1f1f22;
-    box-shadow: 0 14px 44px rgb(0 0 0 / 50%);
+    background: var(--popup);
+    box-shadow: 0 14px 44px var(--shadow);
     cursor: default;
   }
   header,
@@ -89,9 +89,9 @@
     height: 320px;
     min-height: 60px;
     padding: 8px 10px;
-    border: 1px solid rgb(255 255 255 / 12%);
+    border: 1px solid rgb(var(--ink) / 12%);
     border-radius: 8px;
-    background: #18181a;
+    background: var(--panel);
     color: inherit;
     font: inherit;
     line-height: 1.45;
@@ -107,7 +107,7 @@
   }
   .close {
     background: transparent;
-    color: #a1a1a8;
+    color: var(--muted);
   }
   .copy {
     padding: 7px 16px;
@@ -120,10 +120,10 @@
     margin: 0;
   }
   span {
-    color: #a1a1a8;
+    color: var(--muted);
     font-size: 12px;
   }
   .error {
-    color: #ff8a80;
+    color: var(--danger);
   }
 </style>

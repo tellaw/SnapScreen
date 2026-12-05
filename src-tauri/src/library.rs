@@ -67,7 +67,6 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
         Some(window) => window,
         None => WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("library.html".into()))
             .title("SnapScreen — bibliothèque")
-            .theme(Some(tauri::Theme::Light))
             .inner_size(1360.0, 840.0)
             .min_inner_size(900.0, 520.0)
             .visible(false)
@@ -349,26 +348,67 @@ pub struct Area {
     height: u32,
 }
 
-/// Réduit l'image à `area`. `discard` reçoit une copie de l'original à mettre de
-/// côté ; s'il échoue, l'image reste intacte.
+/// Réduit l'image à `area`.
 fn crop_file(
     path: &Path,
     area: Area,
     discard: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    let image = image::open(path).map_err(|e| e.to_string())?;
-    let inside = |start: u32, length: u32, limit: u32| {
-        length > 0 && start.checked_add(length).is_some_and(|end| end <= limit)
-    };
-    if !inside(area.x, area.width, image.width()) || !inside(area.y, area.height, image.height()) {
-        return Err("zone de recadrage hors de l'image".to_string());
+    rewrite_file(
+        path,
+        |image| {
+            let inside = |start: u32, length: u32, limit: u32| {
+                length > 0 && start.checked_add(length).is_some_and(|end| end <= limit)
+            };
+            if !inside(area.x, area.width, image.width())
+                || !inside(area.y, area.height, image.height())
+            {
+                return Err("zone de recadrage hors de l'image".to_string());
+            }
+            Ok(image.crop_imm(area.x, area.y, area.width, area.height))
+        },
+        discard,
+    )
+}
+
+/// Plus grand côté et plus grande surface d'une image redimensionnée.
+const LONGEST: u32 = 16_000;
+const SURFACE: u64 = 100_000_000;
+
+fn resize_file(
+    path: &Path,
+    width: u32,
+    height: u32,
+    discard: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let side = 1..=LONGEST;
+    if !side.contains(&width)
+        || !side.contains(&height)
+        || u64::from(width) * u64::from(height) > SURFACE
+    {
+        return Err("dimensions hors limites".to_string());
     }
+    rewrite_file(
+        path,
+        |image| Ok(image.resize_exact(width, height, image::imageops::FilterType::Lanczos3)),
+        discard,
+    )
+}
+
+/// Remplace l'image par ce qu'en tire `change`. `discard` reçoit une copie de
+/// l'original à mettre de côté ; s'il échoue, l'image reste intacte.
+fn rewrite_file(
+    path: &Path,
+    change: impl FnOnce(image::DynamicImage) -> Result<image::DynamicImage, String>,
+    discard: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let changed = change(image::open(path).map_err(|e| e.to_string())?)?;
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or("nom de capture illisible")?;
     // Un nom caché : la bibliothèque ne le montre pas pendant l'écriture.
-    let temporary = path.with_file_name(format!(".{stem}.recadrage"));
+    let temporary = path.with_file_name(format!(".{stem}.reecriture"));
     // Un original repris de la corbeille n'est pas écrasé.
     let backup = (1..1000)
         .map(|n| match n {
@@ -377,8 +417,7 @@ fn crop_file(
         })
         .find(|candidate| !candidate.exists())
         .ok_or("trop d'originaux du même nom")?;
-    let result = image
-        .crop_imm(area.x, area.y, area.width, area.height)
+    let result = changed
         .save_with_format(&temporary, image::ImageFormat::Png)
         .map_err(|e| e.to_string())
         .and_then(|()| {
@@ -397,6 +436,11 @@ fn crop_file(
 /// Recadre une capture pour de bon ; l'original part à la corbeille du système.
 pub fn crop(app: &AppHandle, name: &str, area: Area) -> Result<(), String> {
     crop_file(&path_of(app, name)?, area, trash_path)
+}
+
+/// Change la taille d'une capture pour de bon ; l'original part à la corbeille.
+pub fn resize(app: &AppHandle, name: &str, width: u32, height: u32) -> Result<(), String> {
+    resize_file(&path_of(app, name)?, width, height, trash_path)
 }
 
 /// Met la capture à la corbeille du système.
@@ -513,6 +557,26 @@ mod tests {
         assert_eq!(cropped.get_pixel(0, 0).0, [255, 0, 0, 255]);
         assert_eq!(image::image_dimensions(&aside).unwrap(), (10, 8));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn resizing_changes_the_file_and_refuses_absurd_sizes() {
+        let dir = temporary("resize");
+        let path = dir.join("Capture-1.png");
+        image::RgbaImage::new(10, 8).save(&path).unwrap();
+        for (width, height) in [(0, 5), (LONGEST + 1, 5), (LONGEST, LONGEST)] {
+            assert!(resize_file(&path, width, height, |_| Ok(())).is_err());
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        let aside = dir.join("corbeille.png");
+        resize_file(&path, 25, 4, |original| {
+            std::fs::rename(original, &aside).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(image::image_dimensions(&path).unwrap(), (25, 4));
+        assert_eq!(image::image_dimensions(&aside).unwrap(), (10, 8));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
