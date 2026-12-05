@@ -13,7 +13,22 @@ export interface Capture {
   favorite: boolean;
   /** Classement « Projet/Client ». */
   folder: string | null;
+  /** Porte des annotations ou un recadrage. */
+  annotated: boolean;
 }
+
+export type Edits = { title: string; description: string; tags: string[]; favorite: boolean };
+
+/** Vues d'ensemble proposées en tête de la barre latérale. */
+export type View = "all" | "favorites" | "annotated" | "recent";
+export const VIEWS: { id: View; label: string }[] = [
+  { id: "all", label: "Toutes les captures" },
+  { id: "favorites", label: "Favoris" },
+  { id: "annotated", label: "Annotées" },
+  { id: "recent", label: "Récentes" },
+];
+/** « Récentes » : les sept derniers jours. */
+const RECENT = 7;
 
 export const KINDS: Record<Kind, string> = { region: "Zone", window: "Fenêtre", screen: "Écran", scroll: "Défilement", copy: "Copie annotée", import: "Importée" };
 
@@ -25,6 +40,7 @@ export interface Filters {
   app: string;
   tag: string;
   favorites: boolean;
+  view: View;
   /** `null` : partout ; "" : les captures sans dossier ; sinon le dossier et ses sous-dossiers. */
   folder: string | null;
 }
@@ -58,7 +74,7 @@ export function addTags(tags: string[], input: string): string[] {
   return result;
 }
 
-export const noFilters = (): Filters => ({ text: "", days: 0, kind: "", app: "", tag: "", favorites: false, folder: null });
+export const noFilters = (): Filters => ({ text: "", days: 0, kind: "", app: "", tag: "", favorites: false, view: "all", folder: null });
 
 /** Sans casse ni accents : « fenetre » trouve « Fenêtre ». */
 const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -78,6 +94,9 @@ function since(days: number, now: number): number {
 export function matches(c: Capture, f: Filters, now: number): boolean {
   if (f.folder !== null && !within(c.folder, f.folder)) return false;
   if (f.favorites && !c.favorite) return false;
+  if (f.view === "favorites" && !c.favorite) return false;
+  if (f.view === "annotated" && !c.annotated) return false;
+  if (f.view === "recent" && c.created_at < since(RECENT, now)) return false;
   if (f.kind && c.kind !== f.kind) return false;
   if (f.app && c.app !== f.app) return false;
   if (f.tag && !c.tags.includes(f.tag)) return false;

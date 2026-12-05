@@ -1,146 +1,303 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { addTags, type Capture } from "./filter";
+  import { onMount, type Snippet } from "svelte";
+  import { KINDS, addTags, sortFolders, type Capture, type Edits } from "./filter";
+  import { FORMATS, type Format } from "../editor/output";
+  import Icon from "./Icon.svelte";
+  import Thumbnail from "./Thumbnail.svelte";
 
-  export type Edits = { title: string; description: string; tags: string[]; favorite: boolean };
+  interface Props {
+    capture: Capture;
+    folders: string[];
+    known: string[];
+    busy: boolean;
+    save: (name: string, change: Partial<Edits>) => void;
+    move: (name: string, folder: string) => void;
+    output: (capture: Capture, format: Format | "clipboard") => void;
+    open: (name: string) => void;
+    reveal: (name: string) => void;
+    trash: (name: string) => void;
+    close: () => void;
+    header: Snippet;
+  }
+  let { capture, folders, known, busy, save, move, output, open, reveal, trash, close, header }: Props = $props();
 
-  let { capture, known, save, close }: { capture: Capture; known: string[]; save: (edits: Edits) => Promise<void>; close: () => void } = $props();
-
-  // La saisie part de l'état à l'ouverture : un rafraîchissement ne l'écrase pas.
+  // Le panneau est recréé pour chaque capture : la saisie part de son état et un
+  // rafraîchissement ne l'écrase pas.
+  // svelte-ignore state_referenced_locally
+  const { name } = capture;
   // svelte-ignore state_referenced_locally
   let title = $state(capture.title ?? "");
   // svelte-ignore state_referenced_locally
   let description = $state(capture.description ?? "");
+  let tag = $state("");
   // svelte-ignore state_referenced_locally
-  let tags = $state([...capture.tags]);
-  let input = $state("");
-  let error = $state("");
-  let dialog: HTMLDialogElement;
+  let saved = { title, description };
 
-  const suggestions = $derived(known.filter((k) => !tags.some((t) => t.toLowerCase() === k.toLowerCase())));
+  const date = new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" });
+  const suggestions = $derived(known.filter((k) => !capture.tags.some((t) => t.toLowerCase() === k.toLowerCase())));
+
+  function commit() {
+    const change: Partial<Edits> = {};
+    if (title !== saved.title) change.title = title;
+    if (description !== saved.description) change.description = description;
+    if (!Object.keys(change).length) return;
+    saved = { title, description };
+    save(name, change);
+  }
 
   function add() {
-    tags = addTags(tags, input);
-    input = "";
+    if (!tag.trim()) return;
+    save(name, { tags: addTags(capture.tags, tag) });
+    tag = "";
   }
 
-  async function submit(e: SubmitEvent) {
-    e.preventDefault();
-    // Une étiquette tapée sans validation est conservée.
-    add();
-    try {
-      await save({ title, description, tags: $state.snapshot(tags), favorite: capture.favorite });
-      close();
-    } catch (reason) {
-      error = String(reason);
-    }
-  }
-
-  onMount(() => dialog.showModal());
+  // Changer de capture pendant la saisie ne la perd pas.
+  onMount(() => commit);
 </script>
 
-<dialog bind:this={dialog} onclose={close} aria-label="Détails de la capture">
-  <form onsubmit={submit}>
-    <label>
-      Nom
-      <input bind:value={title} maxlength="200" />
-    </label>
-    <label>
-      Description
-      <textarea bind:value={description} rows="4" maxlength="4000"></textarea>
-    </label>
-    <label>
-      Étiquettes
-      <input bind:value={input} list="known-tags" maxlength="200" placeholder="Tapez puis Entrée, ou séparez par des virgules"
-        oninput={() => input.includes(",") && add()}
-        onkeydown={(e) => {
-          if (e.key === "Enter" && !e.isComposing && input.trim()) {
-            e.preventDefault();
-            add();
-          }
-        }} />
-    </label>
-    <datalist id="known-tags">
-      {#each suggestions as tag (tag)}
-        <option value={tag}></option>
+<aside aria-label="Détails">
+  {@render header()}
+  <button class="preview" aria-label="Ouvrir la capture" onclick={() => open(name)}>
+    {#key `${capture.width}x${capture.height}`}
+      <Thumbnail {name} />
+    {/key}
+  </button>
+
+  <div class="name">
+    <input bind:value={title} aria-label="Nom de la capture" placeholder="Ajouter un nom" maxlength="200" onblur={commit} onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+    <button class="star" class:on={capture.favorite} aria-label="Favori" aria-pressed={capture.favorite} title="Favori" onclick={() => save(name, { favorite: !capture.favorite })}><Icon name="star" size={20} filled={capture.favorite} /></button>
+  </div>
+
+  <dl>
+    <div><dt>Date</dt><dd>{date.format(capture.created_at)}</dd></div>
+    <div><dt>Source</dt><dd>{capture.kind ? KINDS[capture.kind] : "—"}</dd></div>
+    <div><dt>Dimensions</dt><dd>{capture.width} × {capture.height}</dd></div>
+    <div><dt>Application</dt><dd>{capture.app ?? "—"}</dd></div>
+  </dl>
+
+  <label>
+    Dossier
+    <select value={capture.folder ?? ""} onchange={(e) => move(name, e.currentTarget.value)}>
+      <option value="">Sans dossier</option>
+      {#each sortFolders(folders) as folder (folder)}
+        <option value={folder}>{folder.replaceAll("/", " › ")}</option>
       {/each}
-    </datalist>
-    {#if tags.length}
-      <ul>
-        {#each tags as tag (tag)}
-          <li>{tag}<button type="button" aria-label="Retirer l'étiquette {tag}" onclick={() => (tags = tags.filter((t) => t !== tag))}>✕</button></li>
-        {/each}
-      </ul>
-    {/if}
-    {#if error}<p role="alert">{error}</p>{/if}
-    <div class="actions">
-      <button type="button" onclick={close}>Annuler</button>
-      <button type="submit" class="primary">Enregistrer</button>
-    </div>
-  </form>
-</dialog>
+    </select>
+  </label>
+
+  <label>
+    Description
+    <textarea bind:value={description} rows="3" maxlength="4000" onblur={commit}></textarea>
+  </label>
+
+  <label>
+    Étiquettes
+    <input bind:value={tag} list="known-tags" maxlength="200" placeholder="Tapez puis Entrée" onblur={add}
+      oninput={() => tag.includes(",") && add()}
+      onkeydown={(e) => e.key === "Enter" && !e.isComposing && add()} />
+  </label>
+  <datalist id="known-tags">
+    {#each suggestions as known (known)}
+      <option value={known}></option>
+    {/each}
+  </datalist>
+  {#if capture.tags.length}
+    <ul>
+      {#each capture.tags as t (t)}
+        <li>{t}<button aria-label="Retirer l'étiquette {t}" onclick={() => save(name, { tags: capture.tags.filter((o) => o !== t) })}><Icon name="close" size={12} /></button></li>
+      {/each}
+    </ul>
+  {/if}
+
+  <span class="space"></span>
+  <button class="copy" disabled={busy} onclick={() => output(capture, "clipboard")}><Icon name="copy" size={17} />Copier</button>
+  <div class="group">
+    {#each FORMATS as format (format.id)}
+      <button class="strong" disabled={busy} title="Enregistrer en {format.label} dans Téléchargements" onclick={() => output(capture, format.id)}><Icon name="import" size={15} />{format.label}</button>
+    {/each}
+  </div>
+  <div class="group">
+    <button onclick={() => open(name)}><Icon name="open" size={15} />Ouvrir</button>
+    <button onclick={() => reveal(name)}><Icon name="folder" size={15} />Finder</button>
+    <button class="danger" onclick={() => trash(name)}><Icon name="trash" size={15} />Corbeille</button>
+  </div>
+</aside>
 
 <style>
-  dialog {
-    width: min(460px, calc(100vw - 48px));
-    padding: 16px;
-    border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+  aside {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 14px;
+    box-sizing: border-box;
+    width: 300px;
+    padding: 12px 20px 20px;
+    overflow-y: auto;
+    border-left: 1px solid rgb(0 0 0 / 8%);
+    background: #f3f4f7;
+  }
+  aside > * {
+    flex: none;
+  }
+  button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .preview {
+    height: 156px;
+    padding: 8px;
+    border: 1px solid rgb(0 0 0 / 8%);
     border-radius: 12px;
-    background: Canvas;
-    color: CanvasText;
+    background: #fff;
+    overflow: hidden;
   }
-  dialog::backdrop {
-    background: rgb(0 0 0 / 40%);
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
-  form,
+  .name input {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    margin-left: -6px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .name input:hover,
+  .name input:focus {
+    border-color: rgb(0 0 0 / 14%);
+    background: #fff;
+  }
+  .star {
+    display: flex;
+    padding: 4px;
+    color: #5f6068;
+  }
+  .star.on {
+    color: #d99a00;
+  }
+  dl {
+    margin: 0;
+  }
+  dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid rgb(0 0 0 / 8%);
+    font-size: 13px;
+  }
+  dt {
+    color: #5f6068;
+  }
+  dd {
+    margin: 0;
+    font-weight: 500;
+    text-align: right;
+  }
   label {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
+    color: #5f6068;
+    font-size: 12px;
   }
-  form {
-    gap: 12px;
-  }
-  input,
-  textarea {
-    padding: 5px 8px;
+  select,
+  textarea,
+  label input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0 10px;
+    border: 1px solid rgb(0 0 0 / 14%);
+    border-radius: 9px;
+    background: #fff;
+    color: #1d1d22;
     font: inherit;
+    font-size: 14px;
+  }
+  select,
+  label input {
+    height: 36px;
+  }
+  select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 30px;
+    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238a8a92' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 10px center;
   }
   textarea {
+    padding-block: 8px;
     resize: vertical;
   }
   ul {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin: 0;
+    margin: -6px 0 0;
     padding: 0;
     list-style: none;
   }
   li {
     display: flex;
     align-items: center;
-    gap: 2px;
-    padding: 2px 4px 2px 10px;
+    gap: 3px;
+    padding: 3px 4px 3px 10px;
     border-radius: 99px;
-    background: color-mix(in srgb, #0090ff 20%, transparent);
+    background: rgb(10 108 214 / 14%);
+    font-size: 12px;
   }
   li button {
-    border: 0;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-  }
-  p {
-    margin: 0;
-    color: #e5484d;
-  }
-  .actions {
     display: flex;
-    justify-content: flex-end;
-    gap: 8px;
+    padding: 2px;
   }
-  .primary {
+  .space {
+    flex: 1;
+  }
+  .copy,
+  .group button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border-radius: 10px;
+  }
+  .copy {
+    height: 40px;
+    background: #0a6cd6;
+    color: #fff;
+    font-size: 14px;
     font-weight: 600;
+  }
+  .group {
+    display: flex;
+    gap: 6px;
+    margin-top: -6px;
+  }
+  .group button {
+    flex: 1;
+    gap: 5px;
+    height: 36px;
+    border: 1px solid rgb(0 0 0 / 14%);
+    border-radius: 9px;
+    background: #fff;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .group .strong {
+    font-weight: 600;
+  }
+  .group .danger {
+    color: #c0392b;
   }
 </style>

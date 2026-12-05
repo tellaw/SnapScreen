@@ -34,6 +34,20 @@ pub struct Capture {
     height: u32,
     #[serde(flatten)]
     metadata: Metadata,
+    /// Porte des annotations ou un recadrage.
+    annotated: bool,
+}
+
+/// Un document d'annotations garde une trace même une fois tout retiré.
+fn is_annotated(json: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Document {
+        #[serde(default)]
+        items: Vec<serde::de::IgnoredAny>,
+        #[serde(default)]
+        crop: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_str::<Document>(json).is_ok_and(|d| !d.items.is_empty() || d.crop.is_some())
 }
 
 pub fn directory(app: &AppHandle) -> Result<PathBuf, String> {
@@ -53,8 +67,9 @@ pub fn show(app: &AppHandle) -> tauri::Result<()> {
         Some(window) => window,
         None => WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("library.html".into()))
             .title("SnapScreen — bibliothèque")
-            .inner_size(1100.0, 700.0)
-            .min_inner_size(640.0, 360.0)
+            .theme(Some(tauri::Theme::Light))
+            .inner_size(1360.0, 840.0)
+            .min_inner_size(900.0, 520.0)
             .visible(false)
             // Les glisser-déposer sont traités par la page : fichiers et rangement.
             .disable_drag_drop_handler()
@@ -100,6 +115,7 @@ fn scan(directory: &Path) -> std::io::Result<Vec<Capture>> {
                 width,
                 height,
                 metadata: Metadata::default(),
+                annotated: false,
             })
         })
         .collect();
@@ -259,6 +275,8 @@ pub fn list_captures(app: AppHandle) -> Result<Vec<Capture>, String> {
     let details = metadata::directory(&app)?;
     for capture in &mut captures {
         capture.metadata = metadata::read(&details, &capture.name);
+        capture.annotated = std::fs::read_to_string(editor::document_path(&app, &capture.name)?)
+            .is_ok_and(|json| is_annotated(&json));
     }
     Ok(captures)
 }
@@ -435,6 +453,16 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn only_documents_with_content_count_as_annotated() {
+        assert!(is_annotated(r#"{"items":[{"id":"1"}],"crop":null}"#));
+        assert!(is_annotated(r#"{"items":[],"crop":{"x":0}}"#));
+        assert!(!is_annotated(
+            r#"{"formatVersion":2,"items":[],"crop":null}"#
+        ));
+        assert!(!is_annotated("abîmé"));
     }
 
     #[test]

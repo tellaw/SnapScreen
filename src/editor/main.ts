@@ -1,4 +1,4 @@
 import { mount } from "svelte";
-import Editor from "./Editor.svelte";
+import Shell from "./Shell.svelte";
 
-mount(Editor, { target: document.body });
+mount(Shell, { target: document.body });

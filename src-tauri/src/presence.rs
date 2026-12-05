@@ -98,6 +98,7 @@ fn update(app: &AppHandle) {
         set(app, false);
     } else if !macos::on_full_screen_space() && !macos::in_dock() {
         set(app, true);
+        macos::restore_icon();
         macos::refresh_menu_bar(app);
     }
 }
@@ -125,10 +126,10 @@ mod macos {
 
     use objc2::MainThreadMarker;
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
+        NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSImage,
         NSRunningApplication,
     };
-    use objc2_foundation::ns_string;
+    use objc2_foundation::{NSData, ns_string};
     use tauri::AppHandle;
 
     // Interface privée du serveur de fenêtres : l'interface publique ne dit pas
@@ -154,6 +155,23 @@ mod macos {
             NSApplication::sharedApplication(mtm).activationPolicy()
                 == NSApplicationActivationPolicy::Regular
         })
+    }
+
+    /// Lancée hors d'un paquet (`npm run tauri dev`), l'application revient dans le
+    /// Dock avec l'icône de son dossier : le logo est reposé. Installée, elle garde
+    /// celle de son paquet.
+    pub fn restore_icon() {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let bytes = NSData::with_bytes(include_bytes!("../icons/icon.png"));
+        if let Some(icon) = NSImage::initWithData(mtm.alloc(), &bytes) {
+            // SAFETY : une image valide, posée depuis le fil principal.
+            unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&icon)) };
+        }
     }
 
     /// Une application qui rejoint le Dock en cours de route garde le menu de la
@@ -193,6 +211,7 @@ mod macos {
     pub fn in_dock() -> bool {
         false
     }
+    pub fn restore_icon() {}
     pub fn refresh_menu_bar(_: &tauri::AppHandle) {}
 }
 

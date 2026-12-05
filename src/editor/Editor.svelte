@@ -19,8 +19,12 @@
   import ShapePanel from "./ShapePanel.svelte";
   import { dimming, loadPictures, nodeFor } from "./shapes";
   import Swatches from "./Swatches.svelte";
+  import TextPanel from "./TextPanel.svelte";
   import { KEYS, LABELS, LIBRARY, STAMPS, toolOf, type Tool } from "./tools";
   import { loadWatermark, watermarkNode } from "./watermark";
+
+  /** `libraryChanged` : une capture a été ajoutée ou réécrite d'ici. */
+  let { libraryChanged }: { libraryChanged: () => void } = $props();
 
   /** Rail d'outils, par groupes. `shapes` ouvre la bibliothèque de formes. */
   const RAIL: (Tool | "shapes")[][] = [["select"], ["shapes"], ["text", "step", "stamp"], ["pen", "highlighter"], ["spotlight", "blur", "magnifier"], ["crop"]];
@@ -39,6 +43,8 @@
   /** Cadre des prochains textes ; `text` : aucun. */
   let frame = $state<Tool>(stored<string>("frame", "text") as Tool);
   let panel = $state(false);
+  /** Lecture du texte de l'image, quand son panneau est ouvert. */
+  let reading = $state.raw<{ source: Promise<Uint8Array>; zone: boolean } | null>(null);
   let menu = $state(false);
   let palette = $state(false);
   let title = $state("");
@@ -79,6 +85,10 @@
   /** Annotations illisibles : on ne les écrase pas. */
   let readOnly = $state(false);
   let saving: Promise<unknown> = Promise.resolve();
+  /** Des annotations ont changé depuis l'ouverture. */
+  let touched = false;
+  /** La fenêtre passe à une autre capture : plus rien ne doit être écrit. */
+  let gone = false;
 
   /** Brouillon en cours de tracé. */
   let draft: { item: Item; x: number; y: number } | null = null;
@@ -305,21 +315,35 @@
   }
 
   function persist(doc: Doc) {
-    if (readOnly) return;
+    if (readOnly || gone) return;
+    touched = true;
     const json = JSON.stringify(doc);
     // En file : une écriture ancienne ne doit pas en remplacer une plus récente.
     saving = saving.then(() => invoke("save_document", { json })).catch((e) => (error = `Enregistrement impossible : ${e}`));
   }
 
+  /** Enregistre tout. `false` s'il faut rester : recadrage en cours ou écriture refusée. */
+  async function flush(): Promise<boolean> {
+    // Tant que la capture se charge, il n'y a rien à écrire, et surtout pas un document vide.
+    if (!ready) return !image;
+    commitText();
+    // Une dernière écriture : si elle échoue, l'éditeur reste sur la capture avec l'erreur.
+    error = "";
+    if (touched) persist(history.present);
+    await saving;
+    return !error;
+  }
+
+  /** À attendre avant de montrer une autre capture. */
+  export async function leave(): Promise<boolean> {
+    const saved = await flush();
+    if (saved) gone = true;
+    return saved;
+  }
+
   /** Ferme l'éditeur une fois tout enregistré, et ramène la bibliothèque. */
   async function backToLibrary() {
-    commitText();
-    // Une dernière écriture : si elle échoue, l'éditeur reste ouvert avec l'erreur.
-    error = "";
-    persist(history.present);
-    await saving;
-    if (error) return;
-    invoke("show_library").catch((e) => (error = String(e)));
+    if (await flush()) invoke("show_library").catch((e) => (error = String(e)));
   }
 
   function changed() {
@@ -462,6 +486,7 @@
       select([]);
       fit();
       announce("Image recadrée. L'original est dans la corbeille.");
+      libraryChanged();
     } catch (e) {
       error = String(e);
     } finally {
@@ -908,7 +933,7 @@
 
   const copy = () => output(async (png) => (await copyImage(png), announce("Image copiée")));
   // La copie reste dans la bibliothèque : le filigrane viendra à sa sortie.
-  const keepCopy = () => output(async (png) => (await invoke("save_copy", png), announce("Copie ajoutée à la bibliothèque")), false);
+  const keepCopy = () => output(async (png) => (await invoke("save_copy", png), announce("Copie ajoutée à la bibliothèque"), libraryChanged()), false);
   const exportAs = (format: Format) =>
     output(async (png) => {
       const [name, title] = await Promise.all([invoke<string>("editor_capture"), invoke<string | null>("editor_title")]);
@@ -916,11 +941,19 @@
       announce(`Dans Téléchargements : ${file}`, file);
     });
 
+  /** Lit le texte de ce qu'on voit, ou de la seule zone encadrée. */
+  function readText() {
+    commitText();
+    const doc = history.present;
+    // Annotations comprises : ce qui est flouté ne doit pas être lu.
+    reading = { source: flatten(image!, { ...doc, crop: trim ?? doc.crop }, false), zone: trim !== null };
+  }
+
   // --- Clavier -----------------------------------------------------------
 
   function key(e: KeyboardEvent) {
     if (!ready || editing) return;
-    if ((e.target as HTMLElement).matches?.("input, select")) return;
+    if ((e.target as HTMLElement).matches?.("input, select, textarea")) return;
     const command = e.metaKey || e.ctrlKey;
     const k = e.key.toLowerCase();
     // Un recadrage en attente prend la main sur l'enregistrement et l'annulation.
@@ -1030,6 +1063,7 @@
       try {
         const bytes = await invoke<ArrayBuffer>("editor_image");
         const { image: loaded, release } = await loadImage(bytes);
+        if (gone) return release();
         dispose = release;
         try {
           const json = await invoke<string | null>("load_document");
@@ -1041,6 +1075,7 @@
         // Ni une image collée abîmée ni le filigrane n'empêchent d'ouvrir la capture.
         await loadPictures(history.present.items).catch((e) => (error = `Image collée illisible : ${e}`));
         watermark = await loadWatermark().catch(() => null);
+        if (gone) return;
         image = loaded;
         items = history.present.items;
         cropped = history.present.crop !== null;
@@ -1053,6 +1088,8 @@
     })();
 
     return () => {
+      gone = true;
+      clearTimeout(notice);
       resize.disconnect();
       stage.destroy();
       dispose();
@@ -1081,6 +1118,7 @@
     <button class="square" aria-label="Annuler" title="Annuler (⌘Z)" disabled={!canUndo} onclick={() => step("undo")}><Icon name="undo" size={19} /></button>
     <button class="square" aria-label="Rétablir" title="Rétablir (⇧⌘Z)" disabled={!canRedo} onclick={() => step("redo")}><Icon name="redo" size={19} /></button>
     <button class="text" title="Ajouter une copie annotée à la bibliothèque" disabled={!ready} onclick={keepCopy}>Dupliquer</button>
+    <button class="text" title="Extraire le texte de l'image, ou de la zone encadrée avec les poignées" disabled={!ready} onclick={readText}>Texte</button>
     <!-- Un bloc, pas un bouton : WebKit ne fait pas glisser les boutons. -->
     <div class="drag" class:off={!ready} role="button" tabindex="-1" draggable={ready} title="Glisser l'image vers le Finder, un mail ou une messagerie" onpointerdown={prepareDrag} ondragstart={dragOut}>⠿ Glisser</div>
     <div class="menu">
@@ -1175,6 +1213,12 @@
         <ShapePanel {tool} pick={choose} />
       {/if}
 
+      {#if reading}
+        {#key reading}
+          <TextPanel source={reading.source} zone={reading.zone} close={() => (reading = null)} />
+        {/key}
+      {/if}
+
       <span class="dimensions">{size.width} × {size.height} px</span>
       <div class="zoom">
         <button aria-label="Zoom arrière" disabled={!ready} onclick={() => zoomTo(zoom / 1.25)}><Icon name="minus" size={16} /></button>
@@ -1251,8 +1295,9 @@
   }
   .editor {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    height: 100vh;
+    min-height: 0;
   }
   header {
     display: flex;

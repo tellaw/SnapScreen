@@ -53,6 +53,8 @@ Les images sont enregistrées dans `~/Pictures/SnapScreen`. On capture ce qui es
 l'écran : la bibliothèque et les éditeurs ouverts restent en place (et peuvent être
 capturés), et l'espace de travail ne change pas. Seul « Nouvelle capture… » écarte
 la bibliothèque le temps du choix.
+La bibliothèque a une barre latérale (vues, dossiers, applications) et un panneau de
+détails, repliables ; un clic désigne une capture, un double-clic l'ouvre.
 Le menu « Bibliothèque… » affiche les captures de ce dossier : ouvrir, afficher
 dans le dossier, mettre à la corbeille. On peut y nommer une capture, la décrire,
 l'étiqueter (« Détails… »), la mettre en favori, chercher (`⌘F`) par nom, description,
@@ -61,6 +63,11 @@ type et l'application ne sont connus que pour les captures récentes.
 `Ctrl+Maj+5` **répète la dernière capture** (même zone, écran, fenêtre ou
 défilement). Pendant le tracé d'une zone, une **loupe** suit le pointeur ; les
 flèches ajustent d'un pixel, de dix avec `Maj`.
+En bas de l'éditeur, les **miniatures** de la bibliothèque (repliables) : un clic
+passe de l'une à l'autre dans la même fenêtre, les annotations étant enregistrées.
+**Texte** (en haut de l'éditeur) lit le texte de l'image, ou de la zone encadrée avec
+les poignées bleues : il se corrige puis se copie. La lecture est faite par macOS,
+hors ligne.
 Dans l'éditeur, `⌘V` colle aussi une image venue d'ailleurs ; **Glisser** (en haut)
 dépose l'image annotée dans le Finder ou une messagerie ; **Mes styles**, à droite,
 enregistre vos réglages pour les réappliquer d'un clic.

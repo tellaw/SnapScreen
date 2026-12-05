@@ -7,6 +7,7 @@ mod library;
 mod license;
 mod menu;
 mod metadata;
+mod ocr;
 mod overlay;
 mod platform;
 mod preferences;
@@ -57,6 +58,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(overlay::State::from_env())
+        .manage(editor::State::default())
         .manage(preview::State::default())
         .manage(shortcuts::State::default())
         .manage(preferences::State::default())
@@ -99,11 +101,14 @@ pub fn run() {
             export::export_image,
             export::reveal_export,
             export::drag_image,
+            ocr::recognize_text,
+            ocr::copy_text,
             watermark::watermark_required,
             library::describe_capture,
             library::capture_thumbnail,
             library::open_capture,
             editor::editor_capture,
+            editor::switch_capture,
             editor::editor_image,
             editor::load_document,
             editor::save_document,
@@ -139,7 +144,8 @@ pub fn run() {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
             menu.append(&item("quit", "Quitter")?)?;
             TrayIconBuilder::new()
-                .icon(app.default_window_icon().expect("icône manquante").clone())
+                // Sans la marge de l'icône d'application : elle paraîtrait petite.
+                .icon(tauri::include_image!("icons/tray.png"))
                 .tooltip("SnapScreen")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {

@@ -6,9 +6,10 @@
   import { emptyDoc, parseDoc } from "../editor/model/document";
   import { exportName } from "../editor/model/filename";
   import { FORMATS, copyImage, exportImage, flatten, loadImage, type Format } from "../editor/output";
-  import Details, { type Edits } from "./Details.svelte";
-  import { KINDS, folderName, matches, noFilters, sortFolders, type Capture } from "./filter";
-  import Folders from "./Folders.svelte";
+  import Details from "./Details.svelte";
+  import { KINDS, VIEWS, folderName, matches, noFilters, sortFolders, type Capture, type Edits, type View } from "./filter";
+  import Icon from "./Icon.svelte";
+  import Sidebar from "./Sidebar.svelte";
   import Thumbnail from "./Thumbnail.svelte";
 
   const CAPTURE = "application/x-snapscreen-capture";
@@ -58,19 +59,46 @@
   }
   let filters = $state(noFilters());
   let now = $state(Date.now());
-  let renaming = $state<{ name: string; title: string } | null>(null);
   let search: HTMLInputElement | undefined = $state();
-  let detailed = $state.raw<Capture | null>(null);
+  /** Capture désignée, montrée dans le panneau de détails. */
+  let chosen = $state("");
+  let exporting = $state("");
+  let sidebar = $state(localStorage.getItem("sidebar") !== "closed");
+  let details = $state(localStorage.getItem("details") !== "closed");
 
   const shown = $derived(new Set((captures ?? []).filter((c) => matches(c, filters, now)).map((c) => c.name)));
-  const here = $derived((captures ?? []).filter((c) => matches(c, { ...noFilters(), folder: filters.folder }, now)).length);
+  /** Où l'on est : une vue ou un dossier. Ce n'est pas un critère à effacer. */
+  const place = () => ({ view: filters.view, folder: filters.folder });
+  const here = $derived((captures ?? []).filter((c) => matches(c, { ...noFilters(), ...place() }, now)).length);
   const apps = $derived([...new Set((captures ?? []).flatMap((c) => c.app ?? []))].sort((a, b) => a.localeCompare(b, "fr")));
   const tags = $derived([...new Set((captures ?? []).flatMap((c) => c.tags))].sort((a, b) => a.localeCompare(b, "fr")));
-  // Le dossier choisi n'est pas un critère à effacer : c'est l'endroit où l'on est.
-  const filtering = $derived(JSON.stringify({ ...filters, folder: null }) !== JSON.stringify(noFilters()));
-  const reset = () => (filters = { ...noFilters(), folder: filters.folder });
+  const filtering = $derived(JSON.stringify({ ...filters, view: "all", folder: null }) !== JSON.stringify(noFilters()));
+  const reset = () => (filters = { ...noFilters(), ...place() });
+  const selected = $derived((captures ?? []).find((c) => c.name === chosen && shown.has(c.name)) ?? (captures ?? []).find((c) => shown.has(c.name)));
+  const heading = $derived(
+    filters.folder === null ? VIEWS.find((v) => v.id === filters.view)!.label : filters.folder === "" ? "Sans dossier" : filters.folder.replaceAll("/", " › "),
+  );
 
-  async function save(capture: Capture, change: Partial<Edits>) {
+  const showView = (view: View) => (filters = { ...filters, view, folder: null, app: view === "all" ? "" : filters.app });
+  const showFolder = (folder: string) => (filters = { ...filters, view: "all", folder });
+  const pickApp = (app: string) => (filters.app = filters.app === app ? "" : app);
+
+  function toggleSidebar(open = !sidebar) {
+    sidebar = open;
+    localStorage.setItem("sidebar", open ? "open" : "closed");
+  }
+
+  function toggleDetails() {
+    details = !details;
+    localStorage.setItem("details", details ? "open" : "closed");
+  }
+
+  /** En file : chaque écriture part de ce que la précédente a enregistré. */
+  let saving: Promise<unknown> = Promise.resolve();
+
+  async function save(name: string, change: Partial<Edits>) {
+    const capture = captures?.find((c) => c.name === name);
+    if (!capture) return;
     const edits: Edits = {
       title: capture.title ?? "",
       description: capture.description ?? "",
@@ -78,27 +106,13 @@
       favorite: capture.favorite,
       ...change,
     };
-    await invoke("describe_capture", { name: capture.name, edits });
+    await invoke("describe_capture", { name, edits });
     await refresh();
     // Une étiquette qui n'existe plus ne doit pas laisser la liste vide sans explication.
     if (filters.tag && !tags.includes(filters.tag)) filters.tag = "";
   }
 
-  const describe = (capture: Capture, change: Partial<Edits>) => save(capture, change).catch((e) => (error = String(e)));
-
-  function rename(capture: Capture) {
-    if (renaming?.name !== capture.name) return;
-    const { title } = renaming;
-    renaming = null;
-    if (title.trim() !== (capture.title ?? "")) void describe(capture, { title });
-  }
-
-  /** La valeur liée est posée après le montage : on sélectionne ensuite. */
-  const focus = (node: HTMLInputElement) =>
-    queueMicrotask(() => {
-      node.focus();
-      node.select();
-    });
+  const describe = (name: string, change: Partial<Edits>) => (saving = saving.then(() => save(name, change)).catch((e) => (error = String(e))));
 
   // SnapScreen n'a pas de menu en haut de l'écran : ses commandes sont ici.
   const CAPTURES = [
@@ -130,9 +144,10 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (e.key === "Escape" && menu) {
+    if (e.key === "Escape" && (menu || exporting)) {
       e.preventDefault();
       menu = null;
+      exporting = "";
       return;
     }
     if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
@@ -157,10 +172,15 @@
 
   /** Un clic ailleurs ferme le menu ouvert. */
   function outside(e: PointerEvent) {
-    if (menu && !(e.target as Element).closest(".menu")) menu = null;
+    if ((e.target as Element).closest(".menu")) return;
+    menu = null;
+    exporting = "";
   }
 
   const date = new Intl.DateTimeFormat("fr", { dateStyle: "medium", timeStyle: "short" });
+
+  /** « Fenêtre · Safari · 800 × 600 » */
+  const origin = (c: Capture) => [c.kind && KINDS[c.kind], c.app, `${c.width} × ${c.height}`].filter(Boolean).join(" · ");
 
   async function refresh() {
     try {
@@ -196,7 +216,7 @@
   const move = (name: string, folder: string) => arrange("move_capture", { name, folder: folder || null });
   async function createFolder(path: string) {
     const created = await arrange<string>("create_folder", { path });
-    if (created) filters.folder = created;
+    if (created) showFolder(created);
   }
   async function renameFolder(from: string, to: string) {
     const renamed = await arrange<string>("rename_folder", { from, to });
@@ -225,8 +245,8 @@
       }
     }
     importing = false;
-    // Une recherche en cours cacherait les images arrivées.
-    reset();
+    // Une recherche ou une vue en cours cacherait les images arrivées.
+    filters = { ...noFilters(), folder: filters.folder };
     await refresh();
     if (done) announce(`${done} image${done > 1 ? "s importées" : " importée"}${folder ? ` dans ${folderName(folder)}` : ""}`);
     if (refused.length) error = `Non importé — ${refused.join(" ; ")}`;
@@ -264,246 +284,340 @@
 <svelte:window onfocus={refresh} onkeydown={key} onpointerdown={outside} ondragover={dragover} ondrop={dropped} ondragleave={(e) => !e.relatedTarget && (dropping = false)} />
 
 <div class="layout">
-<Folders {folders} captures={captures ?? []} selected={filters.folder} select={(f) => (filters.folder = f)} create={createFolder} rename={renameFolder} remove={removeFolder} drop={move} />
-
-<main>
-  <header>
-    <h1>{filters.folder === null ? "Bibliothèque" : filters.folder === "" ? "Sans dossier" : filters.folder.replaceAll("/", " › ")}</h1>
-    {#if captures}
-      <span role="status">{filtering ? `${shown.size} sur ` : ""}{here} capture{here > 1 ? "s" : ""}</span>
-    {/if}
-    <div class="menu new">
-      <button aria-haspopup="menu" aria-expanded={menu === "capture"} onclick={() => toggle("capture")}>Nouvelle capture ▾</button>
-      {#if menu === "capture"}
-        <div class="items" role="menu">
-          {#each CAPTURES as c (c.mode)}
-            <button role="menuitem" onclick={() => capture(c.mode)}><span>{c.label}</span><span class="hint">{shortcutText(shortcuts?.[c.mode]) || (c.mode === "region" ? "⌘N" : "")}</span></button>
-          {/each}
-        </div>
-      {/if}
-    </div>
-    <button disabled={importing} title="Importer des images (⌘O)" onclick={() => picker.click()}>{importing ? "Import…" : "Importer des images…"}</button>
-    <input bind:this={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff" multiple hidden
-      onchange={(e) => {
-        const files = [...(e.currentTarget.files ?? [])];
-        e.currentTarget.value = "";
-        void importFiles(files);
-      }} />
-    <div class="menu">
-      <button aria-label="Plus d'actions" title="Plus d'actions" aria-haspopup="menu" aria-expanded={menu === "more"} onclick={() => toggle("more")}>⋯</button>
-      {#if menu === "more"}
-        <div class="items right" role="menu">
-          <button role="menuitem" onclick={() => act("show_preferences")}><span>Réglages…</span><span class="hint">⌘,</span></button>
-          <button role="menuitem" onclick={() => act("open_library_folder")}><span>Ouvrir le dossier des captures</span></button>
-          <hr />
-          <button role="menuitem" onclick={() => act("quit_app")}><span>Quitter SnapScreen</span><span class="hint">⌘Q</span></button>
-        </div>
-      {/if}
-    </div>
-    <div class="menu">
-      <button aria-label="À propos et raccourcis" title="À propos et raccourcis" aria-expanded={menu === "about"} onclick={() => toggle("about")}>?</button>
-      {#if menu === "about"}
-        <div class="items right about" role="dialog" aria-label="À propos de SnapScreen">
-          <strong>SnapScreen</strong>
-          <span class="release">
-            {about ? `Version ${about.version}${about.development ? " · développement" : ""}` : "…"}
-          </span>
-          <hr />
-          <dl>
+  <Sidebar open={sidebar} expand={() => toggleSidebar(true)} {folders} captures={captures ?? []} {now} view={filters.view} selected={filters.folder} app={filters.app}
+    show={showView} select={showFolder} {pickApp} create={createFolder} rename={renameFolder} remove={removeFolder} drop={move}>
+    {#snippet newCapture()}
+      <div class="menu new" class:rail={!sidebar}>
+        <button class="primary" aria-haspopup="menu" aria-expanded={menu === "capture"} aria-label="Nouvelle capture" title="Nouvelle capture (⌘N)" onclick={() => toggle("capture")}>
+          <Icon name="plus" size={sidebar ? 18 : 22} />
+          {#if sidebar}<span>Nouvelle capture</span><Icon name="down" size={15} />{/if}
+        </button>
+        {#if menu === "capture"}
+          <div class="items" role="menu">
             {#each CAPTURES as c (c.mode)}
-              {#if shortcuts?.[c.mode].keys}<dt>{shortcutText(shortcuts[c.mode])}</dt><dd>{c.title}</dd>{/if}
+              <button role="menuitem" onclick={() => capture(c.mode)}><span>{c.label}</span><span class="hint">{shortcutText(shortcuts?.[c.mode]) || (c.mode === "region" ? "⌘N" : "")}</span></button>
             {/each}
-            <dt>⌘N</dt><dd>Nouvelle capture de zone</dd>
-            <dt>⌘O</dt><dd>Importer des images</dd>
-            <dt>⌘F</dt><dd>Rechercher</dd>
-          </dl>
-        </div>
-      {/if}
-    </div>
-  </header>
-
-  {#if captures?.length}
-    <div class="filters" role="search">
-      <input type="search" bind:this={search} bind:value={filters.text} placeholder="Rechercher : nom, étiquette, description, date…" aria-label="Rechercher" />
-      <select bind:value={filters.days} aria-label="Période">
-        <option value={0}>Toutes les dates</option>
-        <option value={1}>Aujourd'hui</option>
-        <option value={7}>7 derniers jours</option>
-        <option value={30}>30 derniers jours</option>
-      </select>
-      <select bind:value={filters.kind} aria-label="Type">
-        <option value="">Tous les types</option>
-        {#each Object.entries(KINDS) as [kind, label] (kind)}
-          <option value={kind}>{label}</option>
-        {/each}
-      </select>
-      {#if apps.length}
-        <select bind:value={filters.app} aria-label="Application">
-          <option value="">Toutes les applications</option>
-          {#each apps as app (app)}
-            <option value={app}>{app}</option>
-          {/each}
-        </select>
-      {/if}
-      {#if tags.length}
-        <select bind:value={filters.tag} aria-label="Étiquette">
-          <option value="">Toutes les étiquettes</option>
-          {#each tags as tag (tag)}
-            <option value={tag}>{tag}</option>
-          {/each}
-        </select>
-      {/if}
-      <button aria-pressed={filters.favorites} class:active={filters.favorites} onclick={() => (filters.favorites = !filters.favorites)}>★ Favoris</button>
-      {#if filtering}
-        <button onclick={reset}>Effacer</button>
-      {/if}
-    </div>
-  {/if}
-
-  {#if error}
-    <p class="error" role="alert">{error}</p>
-  {/if}
-
-  {#if captures?.length === 0}
-    <p>Aucune capture pour l'instant. Appuyez sur Ctrl+Maj+1 pour en faire une, ou déposez des images ici.</p>
-  {:else if captures}
-    {#if !shown.size}
-      <p>{filtering ? "Aucune capture ne correspond à ces critères." : "Ce dossier est vide. Glissez-y une capture, ou déposez des images ici."}</p>
-    {/if}
-    <ul>
-      {#each captures as capture (capture.name)}
-        {@const when = date.format(capture.created_at)}
-        <!-- Masquées plutôt que retirées : les vignettes ne sont pas recalculées. -->
-        <li hidden={!shown.has(capture.name)} draggable={renaming?.name !== capture.name}
-          ondragstart={(e) => {
-            e.dataTransfer?.clearData();
-            e.dataTransfer?.setData(CAPTURE, capture.name);
-          }}>
-          <button class="preview" aria-label="Ouvrir la capture du {when}" onclick={() => run("open_capture", capture.name)}>
-            <!-- Recalculée quand les dimensions changent, après un recadrage. -->
-            {#key `${capture.width}x${capture.height}`}
-              <Thumbnail name={capture.name} />
-            {/key}
-          </button>
-          <div class="title">
-            <button class="star" class:on={capture.favorite} aria-pressed={capture.favorite} aria-label="Favori" title="Favori" onclick={() => describe(capture, { favorite: !capture.favorite })}>{capture.favorite ? "★" : "☆"}</button>
-            {#if renaming?.name === capture.name}
-              <input use:focus bind:value={renaming.title} aria-label="Nom de la capture" maxlength="200"
-                onblur={() => rename(capture)}
-                onkeydown={(e) => {
-                  if (e.key === "Enter") rename(capture);
-                  else if (e.key === "Escape") renaming = null;
-                }} />
-            {:else}
-              <button class="name" class:empty={!capture.title} title="Renommer" onclick={() => (renaming = { name: capture.name, title: capture.title ?? "" })}>{capture.title ?? "Ajouter un nom"}</button>
-            {/if}
           </div>
-          <p>{when}<small>{capture.width} × {capture.height}</small></p>
-          {#if capture.kind}
-            <p class="origin"><small>{KINDS[capture.kind]}{capture.app ? ` · ${capture.app}` : ""}</small></p>
-          {/if}
-          {#if capture.description}
-            <p class="description" title={capture.description}>{capture.description}</p>
-          {/if}
-          {#if capture.tags.length}
-            <div class="tags">
-              {#each capture.tags as tag (tag)}
-                <button aria-pressed={filters.tag === tag} title="Filtrer par cette étiquette" onclick={() => (filters.tag = filters.tag === tag ? "" : tag)}>{tag}</button>
-              {/each}
+        {/if}
+      </div>
+    {/snippet}
+
+    {#snippet footer()}
+      <div class="foot" class:rail={!sidebar}>
+        <button class="import" disabled={importing} aria-label="Importer des images" title="Importer des images (⌘O)" onclick={() => picker.click()}>
+          <Icon name="import" size={sidebar ? 15 : 22} />
+          {#if sidebar}{importing ? "Import…" : "Importer des images…"}{/if}
+        </button>
+        <div class="menu up">
+          <button class="more" aria-label="Plus d'options" title="Plus d'options" aria-haspopup="menu" aria-expanded={menu === "more" || menu === "about"} onclick={() => toggle("more")}><Icon name="more" /></button>
+          {#if menu === "more"}
+            <div class="items" role="menu">
+              <button role="menuitem" onclick={() => act("show_preferences")}><span>Réglages…</span><span class="hint">⌘,</span></button>
+              <button role="menuitem" onclick={() => act("open_library_folder")}><span>Ouvrir le dossier des captures</span></button>
+              <button role="menuitem" onclick={() => toggle("about")}><span>À propos et raccourcis</span></button>
+              <hr />
+              <button role="menuitem" onclick={() => act("quit_app")}><span>Quitter SnapScreen</span><span class="hint">⌘Q</span></button>
+            </div>
+          {:else if menu === "about"}
+            <div class="items about" role="dialog" aria-label="À propos de SnapScreen">
+              <strong>SnapScreen</strong>
+              <span class="release">
+                {about ? `Version ${about.version}${about.development ? " · développement" : ""}` : "…"}
+              </span>
+              <hr />
+              <dl>
+                {#each CAPTURES as c (c.mode)}
+                  {#if shortcuts?.[c.mode].keys}<dt>{shortcutText(shortcuts[c.mode])}</dt><dd>{c.title}</dd>{/if}
+                {/each}
+                <dt>⌘N</dt><dd>Nouvelle capture de zone</dd>
+                <dt>⌘O</dt><dd>Importer des images</dd>
+                <dt>⌘F</dt><dd>Rechercher</dd>
+              </dl>
             </div>
           {/if}
-          <div class="actions quick">
-            <button class="copy" disabled={busy} onclick={() => output(capture, "clipboard")}>Copier</button>
-            {#each FORMATS as format (format.id)}
-              <button disabled={busy} title="Enregistrer en {format.label} dans Téléchargements" onclick={() => output(capture, format.id)}>↓ {format.label}</button>
+        </div>
+      </div>
+    {/snippet}
+  </Sidebar>
+
+  <input bind:this={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff" multiple hidden
+    onchange={(e) => {
+      const files = [...(e.currentTarget.files ?? [])];
+      e.currentTarget.value = "";
+      void importFiles(files);
+    }} />
+
+  <main>
+    <header>
+      <button class="toggle" aria-label="Afficher ou masquer la barre latérale" title="Barre latérale" aria-pressed={sidebar} onclick={() => toggleSidebar()}><Icon name="sidebar" size={20} /></button>
+      <h1>{heading}</h1>
+      {#if captures}
+        <span class="count" role="status">{filtering ? `${shown.size} sur ` : ""}{here} capture{here > 1 ? "s" : ""}</span>
+      {/if}
+      <button class="toggle end" aria-label="Afficher ou masquer le panneau de détails" title="Détails" aria-pressed={details} onclick={toggleDetails}><Icon name="panel" size={20} /></button>
+    </header>
+
+    {#if captures?.length}
+      <div class="filters" role="search">
+        <label class="search">
+          <Icon name="search" size={17} />
+          <input type="search" bind:this={search} bind:value={filters.text} placeholder="Rechercher : nom, étiquette, date…" aria-label="Rechercher" />
+        </label>
+        <select bind:value={filters.days} aria-label="Période">
+          <option value={0}>Toutes les dates</option>
+          <option value={1}>Aujourd'hui</option>
+          <option value={7}>7 derniers jours</option>
+          <option value={30}>30 derniers jours</option>
+        </select>
+        <select bind:value={filters.kind} aria-label="Type">
+          <option value="">Tous les types</option>
+          {#each Object.entries(KINDS) as [kind, label] (kind)}
+            <option value={kind}>{label}</option>
+          {/each}
+        </select>
+        {#if apps.length}
+          <select bind:value={filters.app} aria-label="Application">
+            <option value="">Applications</option>
+            {#each apps as app (app)}
+              <option value={app}>{app}</option>
             {/each}
-          </div>
-          <div class="actions">
-            <button onclick={() => run("open_capture", capture.name)}>Ouvrir</button>
-            <button onclick={() => (detailed = capture)}>Détails…</button>
-            <button onclick={() => run("reveal_capture", capture.name)}>Finder</button>
-            <button onclick={() => run("trash_capture", capture.name)}>Corbeille</button>
-          </div>
-          {#if folders.length}
-            <select class="folder" aria-label="Dossier de la capture" value={capture.folder ?? ""} onchange={(e) => move(capture.name, e.currentTarget.value)}>
-              <option value="">Sans dossier</option>
-              {#each sortFolders(folders) as folder (folder)}
-                <option value={folder}>📁 {folder.replaceAll("/", " › ")}</option>
-              {/each}
-            </select>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  {/if}
-  {#if notice}
-    <div class="notice" role="status">
-      {notice.text}
-      {#if notice.file}
-        {@const file = notice.file}
-        <button onclick={() => invoke("reveal_export", { name: file }).catch((e) => (error = String(e)))}>Afficher</button>
+          </select>
+        {/if}
+        {#if tags.length}
+          <select bind:value={filters.tag} aria-label="Étiquette">
+            <option value="">Étiquettes</option>
+            {#each tags as tag (tag)}
+              <option value={tag}>{tag}</option>
+            {/each}
+          </select>
+        {/if}
+        <button class="chip" aria-pressed={filters.favorites} onclick={() => (filters.favorites = !filters.favorites)}><Icon name="star" size={16} filled={filters.favorites} />Favoris</button>
+        {#if filtering}
+          <button class="chip" onclick={reset}>Effacer</button>
+        {/if}
+      </div>
+    {/if}
+
+    {#if error}
+      <p class="error" role="alert">{error}</p>
+    {/if}
+
+    <div class="scroll">
+      {#if captures?.length === 0}
+        <p class="empty">Aucune capture pour l'instant. Appuyez sur Ctrl+Maj+1 pour en faire une, ou déposez des images ici.</p>
+      {:else if captures}
+        {#if !shown.size}
+          <p class="empty">
+            {filtering ? "Aucune capture ne correspond à ces critères." : filters.folder !== null ? "Ce dossier est vide. Glissez-y une capture, ou déposez des images ici." : "Aucune capture dans cette vue."}
+          </p>
+        {/if}
+        <ul>
+          {#each captures as capture (capture.name)}
+            {@const when = date.format(capture.created_at)}
+            <!-- Masquées plutôt que retirées : les vignettes ne sont pas recalculées. -->
+            <li hidden={!shown.has(capture.name)} class:selected={selected?.name === capture.name} draggable="true"
+              ondragstart={(e) => {
+                e.dataTransfer?.clearData();
+                e.dataTransfer?.setData(CAPTURE, capture.name);
+              }}>
+              <div class="card">
+                <button class="preview" aria-label="Capture du {when} (double-clic pour ouvrir)" aria-pressed={selected?.name === capture.name}
+                  onclick={() => (chosen = capture.name)}
+                  ondblclick={() => run("open_capture", capture.name)}
+                  onkeydown={(e) => {
+                    if (e.key !== "Enter") return;
+                    e.preventDefault();
+                    void run("open_capture", capture.name);
+                  }}>
+                  <!-- Recalculée quand les dimensions changent, après un recadrage. -->
+                  {#key `${capture.width}x${capture.height}`}
+                    <Thumbnail name={capture.name} />
+                  {/key}
+                </button>
+                <button class="star" class:on={capture.favorite} aria-pressed={capture.favorite} aria-label="Favori" title="Favori" onclick={() => describe(capture.name, { favorite: !capture.favorite })}><Icon name="star" size={17} filled={capture.favorite} /></button>
+                <div class="tools" class:shown={exporting === capture.name}>
+                  <button class="primary" disabled={busy} onclick={() => output(capture, "clipboard")}><Icon name="copy" size={15} />Copier</button>
+                  <div class="menu up">
+                    <button class="outline" disabled={busy} aria-label="Exporter" title="Exporter dans Téléchargements" aria-haspopup="menu" aria-expanded={exporting === capture.name} onclick={() => (exporting = exporting === capture.name ? "" : capture.name)}><Icon name="import" size={15} /><span class="word">Exporter</span></button>
+                    {#if exporting === capture.name}
+                      <div class="items formats" role="menu">
+                        {#each FORMATS as format (format.id)}
+                          <button role="menuitem" onclick={() => { exporting = ""; void output(capture, format.id); }}>{format.label}</button>
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
+                  <span class="space"></span>
+                  <button class="icon" aria-label="Ouvrir" title="Ouvrir" onclick={() => run("open_capture", capture.name)}><Icon name="open" size={17} /></button>
+                  <button class="icon" aria-label="Afficher dans le Finder" title="Afficher dans le Finder" onclick={() => run("reveal_capture", capture.name)}><Icon name="folder" size={17} /></button>
+                  <button class="icon danger" aria-label="Corbeille" title="Mettre à la corbeille" onclick={() => run("trash_capture", capture.name)}><Icon name="trash" size={17} /></button>
+                </div>
+              </div>
+              <div class="caption">
+                <strong title="{capture.title ?? ''} {when}">{capture.title ?? when}</strong>
+                <div>
+                  <span title={origin(capture)}>{origin(capture)}</span>
+                  <label class="folder">
+                    <Icon name="folder" size={13} />
+                    <select aria-label="Dossier de la capture" value={capture.folder ?? ""} onchange={(e) => move(capture.name, e.currentTarget.value)}>
+                      <option value="">Sans dossier</option>
+                      {#each sortFolders(folders) as folder (folder)}
+                        <option value={folder}>{folder.replaceAll("/", " › ")}</option>
+                      {/each}
+                    </select>
+                    <Icon name="down" size={12} />
+                  </label>
+                </div>
+              </div>
+            </li>
+          {/each}
+        </ul>
       {/if}
     </div>
-  {/if}
-  {#if dropping}
-    <div class="dropzone">Déposez pour importer{filters.folder ? ` dans ${folderName(filters.folder)}` : ""}</div>
-  {/if}
-</main>
-</div>
+    {#if notice}
+      <div class="notice" role="status">
+        {notice.text}
+        {#if notice.file}
+          {@const file = notice.file}
+          <button onclick={() => invoke("reveal_export", { name: file }).catch((e) => (error = String(e)))}>Afficher</button>
+        {/if}
+      </div>
+    {/if}
+    {#if dropping}
+      <div class="dropzone">Déposez pour importer{filters.folder ? ` dans ${folderName(filters.folder)}` : ""}</div>
+    {/if}
+  </main>
 
-{#if detailed}
-  {@const capture = detailed}
-  <Details {capture} known={tags} save={(edits) => save(capture, edits)} close={() => (detailed = null)} />
-{/if}
+  {#if details}
+    {#snippet detailsHeader()}
+      <div class="panel-head">
+        <strong>Détails</strong>
+        <button class="toggle" aria-label="Fermer le panneau" title="Fermer" onclick={toggleDetails}><Icon name="close" size={17} /></button>
+      </div>
+    {/snippet}
+    {#if selected}
+      {#key selected.name}
+        <Details capture={selected} {folders} known={tags} {busy} save={describe} {move} {output}
+          open={(name) => run("open_capture", name)} reveal={(name) => run("reveal_capture", name)} trash={(name) => run("trash_capture", name)}
+          close={toggleDetails} header={detailsHeader} />
+      {/key}
+    {:else}
+      <aside class="nothing">
+        {@render detailsHeader()}
+        <p>Aucune capture à détailler.</p>
+      </aside>
+    {/if}
+  {/if}
+</div>
 
 <style>
   :global(:root) {
-    color-scheme: light dark;
-    font: 13px system-ui, sans-serif;
+    color-scheme: light;
+    font: 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
   :global(body) {
     margin: 0;
-    background: Canvas;
-    color: CanvasText;
+    overflow: hidden;
+    background: #fff;
+    color: #1d1d22;
+    user-select: none;
+    -webkit-user-select: none;
   }
   .layout {
     display: flex;
     height: 100vh;
   }
-  main {
-    flex: 1;
-    min-width: 0;
-    padding: 16px;
-    overflow-y: auto;
+  button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
   }
-  .folder {
-    width: 100%;
-    margin-top: 6px;
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
-  .dropzone {
-    position: fixed;
-    inset: 8px;
+  button:focus-visible {
+    outline: 2px solid #0a6cd6;
+    outline-offset: 2px;
+  }
+  .primary,
+  .outline,
+  .chip,
+  .import,
+  .more,
+  .toggle,
+  .icon {
     display: flex;
     align-items: center;
     justify-content: center;
-    border: 3px dashed #0090ff;
-    border-radius: 14px;
-    background: color-mix(in srgb, #0090ff 18%, transparent);
-    font-size: 18px;
+  }
+  .primary {
+    background: #0a6cd6;
+    color: #fff;
     font-weight: 600;
-    pointer-events: none;
-  }
-  header {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    margin-bottom: 16px;
-  }
-  .new {
-    margin-left: auto;
   }
   .menu {
     position: relative;
+  }
+  .new {
+    margin-bottom: 12px;
+  }
+  .new > .primary {
+    gap: 9px;
+    width: 100%;
+    height: 42px;
+    padding: 0 14px;
+    border-radius: 11px;
+    font-size: 15px;
+  }
+  .new > .primary span {
+    flex: 1;
+    text-align: left;
+  }
+  .new.rail > .primary {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 12px;
+  }
+  .foot {
+    display: flex;
+    gap: 6px;
+    padding-top: 8px;
+  }
+  .foot.rail {
+    flex-direction: column;
+    align-items: center;
+  }
+  .import,
+  .more {
+    height: 32px;
+    border: 1px solid rgb(0 0 0 / 14%);
+    border-radius: 9px;
+    background: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .import {
+    flex: 1;
+    gap: 6px;
+  }
+  .more {
+    width: 32px;
+    color: #3a3a40;
+  }
+  .rail .import,
+  .rail .more {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
   }
   .items {
     position: absolute;
@@ -512,36 +626,49 @@
     left: 0;
     display: flex;
     flex-direction: column;
-    min-width: 200px;
-    padding: 4px;
-    border: 1px solid color-mix(in srgb, CanvasText 15%, transparent);
-    border-radius: 8px;
-    background: Canvas;
-    box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+    min-width: 230px;
+    padding: 5px;
+    border: 1px solid rgb(0 0 0 / 12%);
+    border-radius: 11px;
+    background: #fff;
+    box-shadow: 0 12px 32px rgb(20 30 50 / 22%);
   }
-  .items.right {
+  .up .items {
+    top: auto;
+    bottom: calc(100% + 6px);
+  }
+  .foot .items {
     right: 0;
     left: auto;
+  }
+  .foot.rail .items {
+    right: auto;
+    left: 0;
   }
   .items button {
     display: flex;
     justify-content: space-between;
     gap: 16px;
-    padding: 6px 10px;
-    border: 0;
-    border-radius: 5px;
-    background: none;
-    color: CanvasText;
-    font: inherit;
+    padding: 7px 10px;
+    border-radius: 7px;
     text-align: left;
     white-space: nowrap;
   }
   .items button:hover {
-    background: #0a84ff;
-    color: white;
+    background: #0a6cd6;
+    color: #fff;
   }
   .items .hint {
     opacity: 0.6;
+  }
+  .items.formats {
+    min-width: 100px;
+  }
+  .items hr {
+    width: 100%;
+    margin: 4px 0;
+    border: 0;
+    border-top: 1px solid rgb(0 0 0 / 10%);
   }
   .about {
     gap: 2px;
@@ -549,7 +676,7 @@
     padding: 12px 14px;
   }
   .about .release {
-    opacity: 0.7;
+    color: #5f6068;
   }
   .about dl {
     display: grid;
@@ -558,163 +685,347 @@
     margin: 0;
   }
   .about dt {
+    color: #5f6068;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    opacity: 0.7;
   }
   .about dd {
     margin: 0;
   }
-  .items hr {
-    width: 100%;
-    margin: 4px 0;
-    border: 0;
-    border-top: 1px solid color-mix(in srgb, CanvasText 15%, transparent);
+  main {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+    padding-top: 12px;
+  }
+  header,
+  .filters {
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding: 0 26px;
   }
   header {
-    flex-wrap: wrap;
+    gap: 12px;
   }
   h1 {
     margin: 0;
-    font-size: 18px;
-  }
-  header span,
-  small {
-    opacity: 0.6;
-  }
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 16px;
-  }
-  .filters input {
-    flex: 1;
-    min-width: 200px;
-    padding: 4px 8px;
-    font: inherit;
-  }
-  .filters .active {
-    background: #0070d6;
-    color: #fff;
-  }
-  .title {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-top: 6px;
-  }
-  .title input {
-    flex: 1;
-    min-width: 0;
-    font: inherit;
-  }
-  .star,
-  .name {
-    padding: 2px 4px;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-  }
-  .star.on {
-    color: #f5a623;
-  }
-  .name {
     overflow: hidden;
-    font-weight: 600;
+    font-size: 28px;
+    font-weight: 700;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .name.empty {
-    font-weight: normal;
-    opacity: 0.45;
+  .count {
+    color: #5f6068;
+    font-size: 15px;
+    white-space: nowrap;
   }
-  li .origin {
-    margin-top: -4px;
+  .toggle {
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: rgb(0 0 0 / 6%);
+    color: #3a3a40;
+  }
+  .toggle[aria-pressed="true"] {
+    background: rgb(10 108 214 / 14%);
+    color: #0a6cd6;
+  }
+  .end {
+    margin-left: auto;
+  }
+  .filters {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .search,
+  .filters select,
+  .chip {
+    box-sizing: border-box;
+    height: 38px;
+    border: 1px solid rgb(0 0 0 / 12%);
+    border-radius: 10px;
+    background-color: #fff;
+    color: #1d1d22;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .search {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-width: 220px;
+    padding: 0 14px;
+    color: #5f6068;
+  }
+  .search:focus-within {
+    border-color: #0a6cd6;
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    font: inherit;
+    font-weight: 400;
+  }
+  .filters select {
+    max-width: 180px;
+    padding: 0 30px 0 13px;
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238a8a92' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+  }
+  .chip {
+    gap: 7px;
+    padding: 0 13px;
+  }
+  .chip[aria-pressed="true"] {
+    border-color: #0a6cd6;
+    background: rgb(10 108 214 / 14%);
+    color: #0a6cd6;
   }
   .error {
-    color: #e5484d;
+    flex: none;
+    margin: 0;
+    padding: 0 26px;
+    color: #c0392b;
+  }
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    padding: 2px 26px 24px;
+    overflow-y: auto;
+  }
+  .empty {
+    color: #5f6068;
+    font-size: 14px;
   }
   ul {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 22px 20px;
     margin: 0;
     padding: 0;
     list-style: none;
   }
   li {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
     min-width: 0;
+  }
+  li[hidden] {
+    display: none;
+  }
+  .card {
+    position: relative;
+    padding: 10px;
+    border: 1px solid rgb(0 0 0 / 7%);
+    border-radius: 16px;
+    background: #f3f4f7;
+    container-type: inline-size;
+  }
+  .selected .card {
+    border-color: #0a6cd6;
+    box-shadow: 0 0 0 1px #0a6cd6;
   }
   .preview {
     display: block;
     width: 100%;
-    aspect-ratio: 3 / 2;
-    padding: 6px;
-    border: 1px solid color-mix(in srgb, CanvasText 15%, transparent);
-    border-radius: 8px;
-    background: color-mix(in srgb, CanvasText 5%, transparent);
-    cursor: pointer;
-  }
-  li p {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    margin: 6px 0;
-  }
-  li .description {
-    display: -webkit-box;
+    height: 190px;
+    padding: 0;
     overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    white-space: pre-line;
+    border-radius: 8px;
+    background: #fff;
   }
-  .tags {
+  .star {
+    position: absolute;
+    top: 20px;
+    left: 20px;
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 92%);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 15%);
+    color: #5f6068;
+  }
+  .star.on {
+    color: #d99a00;
+  }
+  /* Invisibles mais présentes : le clavier les atteint, et elles apparaissent alors. */
+  .tools {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    left: 10px;
+    display: flex;
+    align-items: center;
     gap: 4px;
-    margin-bottom: 6px;
+    padding: 7px;
+    border-radius: 12px;
+    background: rgb(255 255 255 / 94%);
+    box-shadow: 0 6px 20px rgb(20 30 50 / 25%);
+    opacity: 0;
+    pointer-events: none;
   }
-  .tags button {
-    padding: 1px 9px;
-    border: 0;
-    border-radius: 99px;
-    background: color-mix(in srgb, #0090ff 20%, transparent);
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
+  li:hover .tools,
+  li:focus-within .tools,
+  .selected .tools,
+  .tools.shown {
+    opacity: 1;
+    pointer-events: auto;
   }
-  .tags button[aria-pressed="true"] {
-    background: #0070d6;
-    color: #fff;
-  }
-  .quick {
-    margin-bottom: 6px;
-  }
-  .quick .copy {
+  .tools .primary,
+  .outline {
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 9px;
+    font-size: 13px;
     font-weight: 600;
   }
+  .outline {
+    border: 1px solid rgb(0 0 0 / 14%);
+    background: #fff;
+  }
+  .icon {
+    width: 28px;
+    height: 32px;
+    padding: 0;
+    border-radius: 8px;
+    color: #3a3a40;
+  }
+  .icon:hover {
+    background: rgb(0 0 0 / 6%);
+  }
+  .icon.danger {
+    color: #c0392b;
+  }
+  .space {
+    flex: 1;
+  }
+  @container (max-width: 310px) {
+    .word {
+      display: none;
+    }
+  }
+  .caption {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 0 4px;
+  }
+  .caption strong {
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .caption > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: #5f6068;
+  }
+  .caption span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .folder {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    max-width: 55%;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 7px;
+    background: rgb(0 0 0 / 6%);
+    color: #3a3a40;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .folder select {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-overflow: ellipsis;
+    appearance: none;
+    -webkit-appearance: none;
+    field-sizing: content;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 15px;
+  }
+  .panel-head .toggle {
+    width: 30px;
+    height: 30px;
+    background: transparent;
+    color: #5f6068;
+  }
+  .nothing {
+    flex: none;
+    box-sizing: border-box;
+    width: 300px;
+    padding: 12px 20px;
+    border-left: 1px solid rgb(0 0 0 / 8%);
+    background: #f3f4f7;
+    color: #5f6068;
+  }
+  .dropzone {
+    position: absolute;
+    inset: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 3px dashed #0a6cd6;
+    border-radius: 14px;
+    background: rgb(10 108 214 / 16%);
+    font-size: 18px;
+    font-weight: 600;
+    pointer-events: none;
+  }
   .notice {
-    position: fixed;
+    position: absolute;
     bottom: 16px;
     left: 50%;
     display: flex;
     align-items: center;
     gap: 12px;
-    max-width: calc(100vw - 32px);
-    padding: 8px 14px;
-    border-radius: 8px;
+    max-width: calc(100% - 32px);
+    padding: 9px 14px;
+    border-radius: 10px;
     background: #1c1c1e;
     color: #fff;
     box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
     transform: translateX(-50%);
+    white-space: nowrap;
   }
-  .actions {
-    flex-wrap: wrap;
-    display: flex;
-    gap: 6px;
+  .notice button {
+    color: #8ec2ff;
   }
 </style>

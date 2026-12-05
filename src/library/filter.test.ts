@@ -15,6 +15,7 @@ const capture: Capture = {
   tags: ["Maison", "urgent"],
   favorite: false,
   folder: "Maison/Énergie",
+  annotated: false,
 };
 const found = (change: Partial<Filters>, c = capture) => matches(c, { ...noFilters(), ...change }, now);
 
@@ -63,4 +64,12 @@ test("un dossier montre aussi ses sous-dossiers, pas ses homonymes", () => {
 
 test("chaque dossier précède ses sous-dossiers", () => {
   assert.deepEqual(sortFolders(["b", "a b", "a/z", "a", "a/é"]), ["a", "a/é", "a/z", "a b", "b"]);
+});
+
+test("les vues de la barre latérale", () => {
+  assert.ok(found({ view: "recent" }));
+  assert.ok(!found({ view: "recent" }, { ...capture, created_at: new Date(2026, 10, 20).getTime() }));
+  assert.ok(!found({ view: "favorites" }));
+  assert.ok(!found({ view: "annotated" }));
+  assert.ok(found({ view: "annotated" }, { ...capture, annotated: true }));
 });

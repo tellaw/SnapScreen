@@ -1,9 +1,11 @@
-//! Fenêtres d'édition : une par capture. Le nom de la capture est porté par le
-//! label de la fenêtre, si bien qu'un éditeur ne peut agir que sur la sienne.
-//! La capture d'origine n'est jamais modifiée : les annotations sont à part.
+//! Fenêtres d'édition. La capture montrée par chacune est retenue ici : les
+//! commandes ne reçoivent pas de nom, si bien qu'un éditeur n'agit que sur la
+//! sienne. La capture d'origine n'est jamais modifiée : les annotations sont à part.
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -21,44 +23,87 @@ use crate::{
 
 const PREFIX: &str = "editor-";
 
-fn label(name: &str) -> String {
-    let hex: String = name.bytes().map(|b| format!("{b:02x}")).collect();
-    format!("{PREFIX}{hex}")
+/// Quelle capture chaque fenêtre d'édition montre.
+#[derive(Default)]
+pub struct State(Mutex<Shown>);
+
+#[derive(Default)]
+struct Shown {
+    names: HashMap<String, String>,
+    created: u64,
 }
 
-fn name_in(label: &str) -> Option<String> {
-    let hex = label.strip_prefix(PREFIX)?;
-    if !hex.len().is_multiple_of(2) {
-        return None;
+impl Shown {
+    fn add(&mut self, name: &str) -> String {
+        self.created += 1;
+        let label = format!("{PREFIX}{}", self.created);
+        self.names.insert(label.clone(), name.to_string());
+        label
     }
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
-        .collect::<Option<Vec<u8>>>()?;
-    String::from_utf8(bytes).ok()
+
+    /// La fenêtre encore ouverte qui montre cette capture.
+    fn showing(&self, name: &str, open: impl Fn(&str) -> bool) -> Option<String> {
+        self.names
+            .iter()
+            .find(|(label, shown)| *shown == name && open(label))
+            .map(|(label, _)| label.clone())
+    }
 }
 
 /// Ouvre l'éditeur d'une capture, ou le ramène au premier plan, à la place des
 /// autres fenêtres de travail.
 pub fn open(app: &AppHandle, name: &str) -> tauri::Result<()> {
-    let label = label(name);
-    let window = match app.get_webview_window(&label) {
+    let state = app.state::<State>();
+    let existing = state
+        .0
+        .lock()
+        .unwrap()
+        .showing(name, |label| app.get_webview_window(label).is_some());
+    let window = match existing.and_then(|label| app.get_webview_window(&label)) {
         Some(window) => window,
-        None => WebviewWindowBuilder::new(app, &label, WebviewUrl::App("editor.html".into()))
-            .title("SnapScreen — éditeur")
-            .theme(Some(tauri::Theme::Dark))
-            .inner_size(1280.0, 820.0)
-            .min_inner_size(980.0, 560.0)
-            .visible(false)
-            .build()?,
+        None => {
+            // Retenue avant la création : la page la demande dès son chargement.
+            let label = state.0.lock().unwrap().add(name);
+            WebviewWindowBuilder::new(app, label, WebviewUrl::App("editor.html".into()))
+                .title("SnapScreen — éditeur")
+                .theme(Some(tauri::Theme::Dark))
+                .inner_size(1280.0, 820.0)
+                .min_inner_size(980.0, 560.0)
+                .visible(false)
+                .build()?
+        }
     };
     platform::present(&window)?;
-    presence::close_replaced(app, &label);
+    presence::close_replaced(app, window.label());
     Ok(())
 }
 
 fn name_of(window: &WebviewWindow) -> Result<String, String> {
-    name_in(window.label()).ok_or_else(|| "cette fenêtre n'est pas un éditeur".to_string())
+    window
+        .state::<State>()
+        .0
+        .lock()
+        .unwrap()
+        .names
+        .get(window.label())
+        .cloned()
+        .ok_or_else(|| "cette fenêtre n'est pas un éditeur".to_string())
+}
+
+/// Montre une autre capture dans la même fenêtre. La page enregistre d'abord ses
+/// annotations, puis se recharge sur la nouvelle.
+#[tauri::command(async)]
+pub fn switch_capture(window: WebviewWindow, name: String) -> Result<(), String> {
+    name_of(&window)?;
+    library::path_of(window.app_handle(), &name)?;
+    window
+        .state::<State>()
+        .0
+        .lock()
+        .unwrap()
+        .names
+        .insert(window.label().to_string(), name);
+    Ok(())
 }
 
 pub fn document_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
@@ -204,11 +249,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn label_carries_the_capture_name() {
-        let name = "Capture d'écran 1.png";
-        assert_eq!(name_in(&label(name)).as_deref(), Some(name));
-        assert_eq!(name_in("library"), None);
-        assert_eq!(name_in("editor-zz"), None);
-        assert_eq!(name_in("editor-é"), None);
+    fn an_editor_is_found_by_the_capture_it_shows() {
+        let mut shown = Shown::default();
+        let first = shown.add("a.png");
+        assert!(first.starts_with(PREFIX));
+        assert_eq!(shown.showing("a.png", |_| true), Some(first.clone()));
+        // La fenêtre est passée à une autre capture.
+        shown.names.insert(first.clone(), "b.png".into());
+        assert_eq!(shown.showing("a.png", |_| true), None);
+        assert_ne!(shown.add("a.png"), first);
+        // Une fenêtre fermée ne compte plus.
+        assert_eq!(shown.showing("b.png", |_| false), None);
     }
 }

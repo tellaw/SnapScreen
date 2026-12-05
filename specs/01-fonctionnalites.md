@@ -49,6 +49,7 @@ capturés comme toute fenêtre.
 | EDI-17 | P1 | Découpe de bande | Supprimer une bande horizontale ou verticale et recoller | ⬜ |  |
 | EDI-18 | P2 | Combiner des images, modèles | Plusieurs captures sur un même canvas | ⬜ |  |
 | EDI-19 | P1 | Recadrage rapide par le cadre de l’image | Cadre à poignées, partie retirée grisée ; `⌘S` ou bouton ; l’original part à la corbeille | ✅ | Contrairement à EDI-08, retire réellement les pixels ; cadre masqué tant qu’un objet est sélectionné |
+| EDI-20 | P1 | Passer d’une capture à l’autre depuis l’éditeur | Miniatures en bas, repliables ; un clic change de capture sans perdre les annotations | ✅ | Bande dépliée par défaut, de la plus récente à la plus ancienne ; son état est retenu |
 
 ## Sortie et partage (`OUT`)
 
@@ -78,7 +79,7 @@ capturés comme toute fenêtre.
 
 | ID | Prio | Exigence | Critère d'acceptation | État | Remarque |
 |---|---|---|---|---|---|
-| OCR-01 | P1 | Extraire le texte d'une zone | Résultat modifiable et copiable, traitement hors ligne | ⬜ |  |
+| OCR-01 | P1 | Extraire le texte d'une zone | Résultat modifiable et copiable, traitement hors ligne | ✅ | Bouton « Texte » de l’éditeur : image entière ou zone encadrée ; Vision, français et anglais ; macOS seulement |
 | OCR-02 | P2 | Floutage automatique | E-mails, numéros, clés repérés ; chaque masque est proposé puis validé | ⬜ |  |
 
 ## Vidéo (`VID`) — P2
